@@ -85,14 +85,17 @@ final class NoteStore: ObservableObject {
         update(id) { $0.items[index].indentation = depth }
     }
 
+    /// Pastes the clipboard into a note: `- [ ]` / `- [x]` lines become todo items, anything else goes into the text.
     func pasteMarkdown(into id: UUID) {
-        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty,
-              let note = note(id) else { return }
-        if note.kind == .text {
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty, note(id) != nil else { return }
+        let hasTasks = text.split(whereSeparator: \.isNewline).contains {
+            let l = $0.trimmingCharacters(in: .whitespaces).lowercased()
+            return l.hasPrefix("- [ ] ") || l.hasPrefix("- [x] ")
+        }
+        let items = hasTasks ? MarkdownExport.checklistItems(text) : []
+        if items.isEmpty {
             update(id) { $0.body += ($0.body.isEmpty || $0.body.hasSuffix("\n") ? "" : "\n") + text }
         } else {
-            let items = MarkdownExport.checklistItems(text)
-            guard !items.isEmpty else { return }
             update(id) {
                 if $0.items.count == 1, $0.items[0].text.isEmpty { $0.items = [] }
                 $0.items.append(contentsOf: items)
