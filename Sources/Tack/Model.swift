@@ -1,5 +1,5 @@
-import SwiftUI
-import AppKit
+import Foundation
+import CoreGraphics
 
 struct TodoItem: Codable, Identifiable, Equatable {
     var id = UUID()
@@ -21,24 +21,12 @@ enum PinMode: String, Codable, CaseIterable {
 
 enum NoteColor: String, Codable, CaseIterable {
     case yellow, pink, blue, green, purple, orange
-
-    var nsColor: NSColor {
-        switch self {
-        case .yellow: return NSColor(srgbRed: 1.00, green: 0.95, blue: 0.62, alpha: 1)
-        case .pink:   return NSColor(srgbRed: 1.00, green: 0.80, blue: 0.86, alpha: 1)
-        case .blue:   return NSColor(srgbRed: 0.76, green: 0.89, blue: 1.00, alpha: 1)
-        case .green:  return NSColor(srgbRed: 0.80, green: 0.95, blue: 0.78, alpha: 1)
-        case .purple: return NSColor(srgbRed: 0.88, green: 0.82, blue: 1.00, alpha: 1)
-        case .orange: return NSColor(srgbRed: 1.00, green: 0.86, blue: 0.70, alpha: 1)
-        }
-    }
-    var color: Color { Color(nsColor: nsColor) }
 }
 
 struct Rect: Codable, Equatable {
     var x, y, w, h: Double
-    init(_ r: NSRect) { x = r.origin.x; y = r.origin.y; w = r.size.width; h = r.size.height }
-    var nsRect: NSRect { NSRect(x: x, y: y, width: w, height: h) }
+    init(_ r: CGRect) { x = r.origin.x; y = r.origin.y; w = r.size.width; h = r.size.height }
+    var nsRect: CGRect { CGRect(x: x, y: y, width: w, height: h) }
 }
 
 enum NoteKind: String, Codable {

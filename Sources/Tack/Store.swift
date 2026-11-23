@@ -148,8 +148,7 @@ final class NoteStore: ObservableObject {
     // MARK: Persistence
     private func load() {
         guard let data = try? Data(contentsOf: fileURL) else { return }
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        do { notes = try dec.decode([Note].self, from: data) }
+        do { notes = try NoteJSON.decode(data) }
         catch {
             // Keep the unreadable file instead of overwriting it.
             let backup = fileURL.deletingPathExtension().appendingPathExtension("corrupt-\(Int(Date().timeIntervalSince1970)).json")
@@ -167,9 +166,7 @@ final class NoteStore: ObservableObject {
 
     func saveNow() {
         saveWork?.cancel(); saveWork = nil
-        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        do { try enc.encode(notes).write(to: fileURL, options: .atomic) }
+        do { try NoteJSON.encode(notes).write(to: fileURL, options: .atomic) }
         catch { NSLog("Tack: failed to save notes: \(error)") }
     }
 }

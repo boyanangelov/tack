@@ -1,11 +1,17 @@
 #!/bin/bash
-# Builds Tack.app into ./build. Usage: ./build.sh [--install]  (--install copies to ~/Applications)
+# Usage: ./build.sh [--install | --test]
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 # The default CLT SDK may be newer than the compiler; prefer the 26.x SDK when present.
 SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 [[ -d "$SDK" ]] || SDK="$(xcrun --show-sdk-path)"
+if [[ "${1:-}" == "--test" ]]; then
+  swiftc -sdk "$SDK" -swift-version 5 -parse-as-library -target arm64-apple-macosx14.0 \
+    -o build/TackTests Sources/Tack/{Model,NoteJSON,MarkdownExport}.swift Tests/TackTests/NoteTests.swift
+  ./build/TackTests
+  exit 0
+fi
 swiftc -sdk "$SDK" -O -swift-version 5 -parse-as-library -target arm64-apple-macosx14.0 \
   -o build/Tack Sources/Tack/*.swift
 APP=build/Tack.app
