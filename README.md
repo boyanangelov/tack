@@ -1,10 +1,12 @@
 # Tack
 
-Sticky notes that live in your macOS menu bar: checklists, text and images, which you can pin to the desktop.
+Keep text, to-dos and images together in the same macOS menu bar sticky, and pin it to the desktop when you need it in view.
 
 ![Tack: ticking items, adding one, and pinning a sticky to the desktop](docs/menu-demo.gif)
 
 ([MP4 version](docs/menu-demo.mp4))
+
+The demo may show an older version of Tack’s interface.
 
 ## Why
 
@@ -12,15 +14,15 @@ Tack is for small lists and scraps of text, like a packing list, today's errands
 
 ## Features
 
-- **Menu bar popover** lists all your stickies, with search across titles and items.
-- **Text or checklist**: a sticky is either free text or a to-do list, and you can switch between the two. In a checklist, Return adds an item, Backspace on an empty item removes it, and "Clear done" removes checked items.
+- **Compact cards menu**. The menu bar popover shows stickies in a two-column grid of compact cards, with short text and to-do previews and completion counts. Search across titles, note text and to-dos, or click a card to open it.
+- **Mixed text and to-dos**. Write in the note body and use **Add todo** in the toolbar to add checkable items below it. In the to-do list, Return adds an item, Backspace on an empty item removes it, and **Clear done** removes checked items.
 - **Images**: paste with ⌘V (screenshots, copied images, image files from Finder) or drag them in. Click a thumbnail to open it full size.
-- **Copy as Markdown**: copies the title, the text or `- [x]` checklist items, and any image links.
-- **Pin to desktop**: a pinned sticky becomes its own window. Drag it by its top bar (or ⌘-drag from anywhere on it) across any of your displays, resize it, and change its colour. Each one has two modes:
+- **Copy as Markdown** includes the title, note text, to-dos as `- [ ]` or `- [x]` items, and any image links.
+- **Pin to desktop**. Use the larger pin button on a card or in the popover editor to pin or unpin a sticky. The pin icon fills in when the sticky is pinned. A pinned sticky opens in its own window. Drag it by its top bar (or ⌘-drag from anywhere on it) across any of your displays, resize it, and change its colour. Each one has two modes:
   - *Normal*: an ordinary window that shows on every Space; other apps can cover it.
   - *Always on top*: floats above everything.
   Closing a pinned window only unpins the sticky. Nothing is deleted.
-- **History**: archive a sticky to keep it. The History tab lets you browse, search, restore, or permanently delete old ones. Right-click a sticky and choose "Duplicate as new list" to reuse it as a template, with all items unchecked.
+- **History**: archive a sticky to keep it. The History tab lets you browse, search, restore, or permanently delete old ones. Right-click a sticky and choose **Duplicate** to reuse it as a template, with all items unchecked.
 - **Persistence**: data is saved as JSON in `~/Library/Application Support/Tack/notes.json`, and images are saved in `images/` next to it. Pinned stickies reopen where you left them. Set `TACK_DATA_DIR` to use a different folder, for example for testing.
 
 ## Download
@@ -44,6 +46,14 @@ xattr -dr com.apple.quarantine /Applications/Tack.app
 ./install.sh            # build, copy to ~/Applications and start it
 ./build.sh              # or just build -> build/Tack.app
 open build/Tack.app
+```
+
+## Tests
+
+From the repository root, run the model tests using the Xcode Command Line Tools.
+
+```sh
+./build.sh --test
 ```
 
 ## Start at login
