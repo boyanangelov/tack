@@ -20,14 +20,15 @@ struct NoteEditor: View {
                 toolbar(note)
                 Divider().opacity(0.4)
 
-                if note.kind == .text {
-                    TextEditor(text: store.bodyBinding(id))
-                        .font(.system(size: 13))
-                        .scrollContentBackground(.hidden)
-                        .background(Color.clear)
-                        .frame(maxHeight: .infinity)
-                } else {
-                    checklist(note).frame(maxHeight: .infinity)
+                TextEditor(text: store.bodyBinding(id))
+                    .font(.system(size: 13))
+                    .scrollContentBackground(.hidden)
+                    .background(Color.clear)
+                    .frame(minHeight: note.items.isEmpty ? 0 : 50, maxHeight: .infinity)
+
+                if !note.items.isEmpty {
+                    Divider().opacity(0.3)
+                    checklist(note).frame(minHeight: 40, maxHeight: .infinity)
                 }
 
                 if !note.images.isEmpty { imageStrip(note) }
@@ -70,10 +71,10 @@ struct NoteEditor: View {
                 .foregroundStyle(Color.black.opacity(0.85))
                 .frame(minWidth: 35, maxWidth: .infinity)
 
-            Button { store.toggleKind(id) } label: {
-                Image(systemName: note.kind == .text ? "checklist" : "text.alignleft")
+            Button { addItem(after: note.items.last?.id) } label: {
+                Image(systemName: "checklist")
             }
-            .help(note.kind == .text ? "Turn into checklist" : "Turn into plain text")
+            .help("Add todo")
 
             Button {
                 MarkdownExport.copy(note)
@@ -124,7 +125,7 @@ struct NoteEditor: View {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(note.items) { item in row(item) }
                 Button { addItem(after: nil) } label: {
-                    Label("Add item", systemImage: "plus").font(.system(size: 12))
+                    Label("Add todo", systemImage: "plus").font(.system(size: 12))
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary).padding(.top, 2)
             }
@@ -188,7 +189,7 @@ struct NoteEditor: View {
 
     @ViewBuilder private func footer(_ note: Note) -> some View {
         HStack {
-            if note.kind == .checklist, !note.nonEmptyItems.isEmpty {
+            if note.hasItems {
                 let total = note.nonEmptyItems.count
                 let done = note.nonEmptyItems.filter(\.done).count
                 Text("\(done) of \(total) done")
@@ -198,7 +199,7 @@ struct NoteEditor: View {
                 Text("⌘V or drop to add images")
             }
             Spacer()
-            if note.kind == .checklist, note.doneCount > 0 {
+            if note.items.contains(where: \.done) {
                 Button("Clear done") { store.update(id) { $0.items.removeAll(where: \.done) } }
                     .buttonStyle(.plain)
             }
