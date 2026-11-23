@@ -100,10 +100,9 @@ struct NoteEditor: View {
                 .help("Note options")
 
             if !inWindow {
-                Button {
+                PinButton(isPinned: note.pinned) {
                     store.update(id, touch: false) { $0.pinned.toggle() }
-                } label: { Image(systemName: note.pinned ? "pin.fill" : "pin") }
-                    .help(note.pinned ? "Unpin from desktop" : "Pin to desktop")
+                }
             }
 
             Button {
@@ -115,7 +114,7 @@ struct NoteEditor: View {
         .buttonStyle(.plain)
         .font(.system(size: 12))
         .foregroundStyle(Color.black.opacity(0.6))
-        .frame(height: 22)
+        .frame(height: inWindow ? 26 : 28)
     }
 
     // MARK: Checklist

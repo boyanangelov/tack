@@ -124,16 +124,15 @@ struct MenuContent: View {
                 Spacer(minLength: 0)
                 Group {
                     if showArchive {
-                        Button { store.setArchived(note.id, false) } label: { Image(systemName: "tray.and.arrow.up") }
+                        Button { store.setArchived(note.id, false) } label: { ActionIcon(systemName: "tray.and.arrow.up") }
                             .help("Restore")
-                        Button { store.delete(note.id) } label: { Image(systemName: "trash") }
+                        Button { store.delete(note.id) } label: { ActionIcon(systemName: "trash") }
                             .help("Delete forever")
                     } else {
-                        Button { store.update(note.id, touch: false) { $0.pinned.toggle() } } label: {
-                            Image(systemName: note.pinned ? "pin.fill" : "pin")
+                        PinButton(isPinned: note.pinned) {
+                            store.update(note.id, touch: false) { $0.pinned.toggle() }
                         }
-                        .help(note.pinned ? "Unpin from desktop" : "Pin to desktop")
-                        Button { store.setArchived(note.id, true) } label: { Image(systemName: "archivebox") }
+                        Button { store.setArchived(note.id, true) } label: { ActionIcon(systemName: "archivebox") }
                             .help("Archive")
                     }
                 }
@@ -142,7 +141,7 @@ struct MenuContent: View {
             .foregroundStyle(.black.opacity(0.5))
         }
         .padding(8)
-        .frame(maxWidth: .infinity, minHeight: 72, maxHeight: 72, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 88, maxHeight: 88, alignment: .topLeading)
         .help(note.updatedAt.formatted(.relative(presentation: .named)))
         .background(note.color.color, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
