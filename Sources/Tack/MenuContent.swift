@@ -26,7 +26,7 @@ struct MenuContent: View {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return base }
         return base.filter { n in
-            n.title.lowercased().contains(q) || n.body.lowercased().contains(q) || n.items.contains { $0.text.lowercased().contains(q) }
+            n.matches(q)
         }
     }
 
@@ -101,17 +101,16 @@ struct MenuContent: View {
                 HStack {
                     Text(note.displayTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     Spacer()
-                    if note.kind == .checklist, !items.isEmpty {
+                    if !items.isEmpty {
                         Text("\(items.count - open.count)/\(items.count)")
                             .font(.caption2.monospacedDigit()).foregroundStyle(.black.opacity(0.5))
                     }
                 }
-                if note.kind == .text {
+                if note.hasBody {
                     let preview = note.body.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !preview.isEmpty {
-                        Text(preview).font(.caption).lineLimit(3).foregroundStyle(.black.opacity(0.7))
-                    }
-                } else {
+                    Text(preview).font(.caption).lineLimit(3).foregroundStyle(.black.opacity(0.7))
+                }
+                do {
                     ForEach(open.prefix(3)) { item in
                         Text("☐ \(item.text)").font(.caption).lineLimit(1).foregroundStyle(.black.opacity(0.7))
                     }

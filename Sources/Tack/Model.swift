@@ -83,10 +83,21 @@ struct Note: Codable, Identifiable, Equatable {
     var displayTitle: String {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !t.isEmpty { return t }
-        if kind == .text, let line = body.split(whereSeparator: \.isNewline).first { return String(line) }
-        if let first = items.first(where: { !$0.text.isEmpty }) { return first.text }
+        if let line = body.split(whereSeparator: \.isNewline).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+            return String(line)
+        }
+        if let first = nonEmptyItems.first { return first.text }
         return "Untitled sticky"
     }
-    var doneCount: Int { items.filter(\.done).count }
+    /// A note can hold plain text and todo lines at once; `kind` is only legacy / a view hint.
+    var hasBody: Bool { !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var hasItems: Bool { !nonEmptyItems.isEmpty }
+    var doneCount: Int { nonEmptyItems.filter(\.done).count }
+
+    func matches(_ query: String) -> Bool {
+        let q = query.lowercased()
+        return title.lowercased().contains(q) || body.lowercased().contains(q)
+            || items.contains { $0.text.lowercased().contains(q) }
+    }
     var nonEmptyItems: [TodoItem] { items.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty } }
 }

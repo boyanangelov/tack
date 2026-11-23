@@ -43,7 +43,7 @@ final class NoteStore: ObservableObject {
         let colors = NoteColor.allCases
         let last = active.first?.color
         var note = Note()
-        note.kind = kind
+        note.kind = kind   // only a view hint; body and items can both be filled
         if kind == .checklist { note.items = [TodoItem()] }
         note.color = .yellow
         if let last, let idx = colors.firstIndex(of: last) { note.color = colors[(idx + 1) % colors.count] }
@@ -57,11 +57,12 @@ final class NoteStore: ObservableObject {
         update(id) { $0.archived = archived; if archived { $0.pinned = false } }
     }
 
-    /// Switch between a plain-text note and a checklist, carrying the content across.
+    /// Switch the visible mode between text and checklist. Neither side is discarded;
+    /// an empty side is seeded from the other so the switch still feels like a conversion.
     func toggleKind(_ id: UUID) {
         update(id) { n in
             if n.kind == .text {
-                if n.items.allSatisfy({ $0.text.isEmpty }) {
+                if !n.hasItems {
                     n.items = n.body.split(whereSeparator: \.isNewline)
                         .map { TodoItem(text: String($0).trimmingCharacters(in: .whitespaces)) }
                         .filter { !$0.text.isEmpty }
@@ -69,8 +70,8 @@ final class NoteStore: ObservableObject {
                 }
                 n.kind = .checklist
             } else {
-                if n.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    n.body = n.items.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n")
+                if !n.hasBody {
+                    n.body = n.nonEmptyItems.map(\.text).joined(separator: "\n")
                 }
                 n.kind = .text
             }
