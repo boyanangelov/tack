@@ -18,7 +18,7 @@ struct MenuContent: View {
                 list
             }
         }
-        .frame(width: 340, height: 480)
+        .frame(width: 440, height: 480)
     }
 
     private var filtered: [Note] {
@@ -54,7 +54,7 @@ struct MenuContent: View {
                 Spacer()
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 6) {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                         ForEach(filtered) { note in card(note) }
                     }
                 }
@@ -96,52 +96,54 @@ struct MenuContent: View {
     private func card(_ note: Note) -> some View {
         let items = note.nonEmptyItems
         let open = items.filter { !$0.done }
-        return HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text(note.displayTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Spacer()
-                    if !items.isEmpty {
-                        Text("\(items.count - open.count)/\(items.count)")
-                            .font(.caption2.monospacedDigit()).foregroundStyle(.black.opacity(0.5))
+        let both = note.hasBody && note.hasItems
+        let preview = note.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(note.displayTitle).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            // Two preview lines max; body and open todos share them for mixed notes.
+            if note.hasBody {
+                Text(preview).font(.caption2).lineLimit(both ? 1 : 2).foregroundStyle(.black.opacity(0.7))
+            }
+            if note.hasItems {
+                if open.isEmpty {
+                    Text("All done ✓").font(.caption2).foregroundStyle(.black.opacity(0.5))
+                } else {
+                    ForEach(open.prefix(note.hasBody ? 1 : 2)) { item in
+                        Text("☐ \(item.text)").font(.caption2).lineLimit(1).foregroundStyle(.black.opacity(0.7))
                     }
                 }
-                if note.hasBody {
-                    let preview = note.body.trimmingCharacters(in: .whitespacesAndNewlines)
-                    Text(preview).font(.caption).lineLimit(3).foregroundStyle(.black.opacity(0.7))
-                }
-                do {
-                    ForEach(open.prefix(3)) { item in
-                        Text("☐ \(item.text)").font(.caption).lineLimit(1).foregroundStyle(.black.opacity(0.7))
-                    }
-                    if open.isEmpty && !items.isEmpty {
-                        Text("All done ✓").font(.caption).foregroundStyle(.black.opacity(0.5))
-                    }
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 6) {
+                if !items.isEmpty {
+                    Text("\(items.count - open.count)/\(items.count)").font(.caption2.monospacedDigit())
                 }
                 if !note.images.isEmpty {
-                    Label("\(note.images.count)", systemImage: "photo").font(.caption2).foregroundStyle(.black.opacity(0.5))
+                    Label("\(note.images.count)", systemImage: "photo").font(.caption2)
                 }
-                Text(note.updatedAt, format: .relative(presentation: .named))
-                    .font(.caption2).foregroundStyle(.black.opacity(0.4))
-            }
-            VStack(spacing: 8) {
-                if showArchive {
-                    Button { store.setArchived(note.id, false) } label: { Image(systemName: "tray.and.arrow.up") }
-                        .help("Restore")
-                    Button { store.delete(note.id) } label: { Image(systemName: "trash") }
-                        .help("Delete forever")
-                } else {
-                    Button { store.update(note.id, touch: false) { $0.pinned.toggle() } } label: {
-                        Image(systemName: note.pinned ? "pin.fill" : "pin")
+                Spacer(minLength: 0)
+                Group {
+                    if showArchive {
+                        Button { store.setArchived(note.id, false) } label: { Image(systemName: "tray.and.arrow.up") }
+                            .help("Restore")
+                        Button { store.delete(note.id) } label: { Image(systemName: "trash") }
+                            .help("Delete forever")
+                    } else {
+                        Button { store.update(note.id, touch: false) { $0.pinned.toggle() } } label: {
+                            Image(systemName: note.pinned ? "pin.fill" : "pin")
+                        }
+                        .help(note.pinned ? "Unpin from desktop" : "Pin to desktop")
+                        Button { store.setArchived(note.id, true) } label: { Image(systemName: "archivebox") }
+                            .help("Archive")
                     }
-                    .help(note.pinned ? "Unpin from desktop" : "Pin to desktop")
-                    Button { store.setArchived(note.id, true) } label: { Image(systemName: "archivebox") }
-                        .help("Archive")
                 }
+                .buttonStyle(.plain).font(.caption2).foregroundStyle(.black.opacity(0.55))
             }
-            .buttonStyle(.plain).foregroundStyle(.black.opacity(0.55))
+            .foregroundStyle(.black.opacity(0.5))
         }
-        .padding(10)
+        .padding(8)
+        .frame(maxWidth: .infinity, minHeight: 72, maxHeight: 72, alignment: .topLeading)
+        .help(note.updatedAt.formatted(.relative(presentation: .named)))
         .background(note.color.color, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .onTapGesture {
