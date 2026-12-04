@@ -20,16 +20,7 @@ struct NoteEditor: View {
                 toolbar(note)
                 Divider().opacity(0.4)
 
-                TextEditor(text: store.bodyBinding(id))
-                    .font(.system(size: 13))
-                    .scrollContentBackground(.hidden)
-                    .background(Color.clear)
-                    .frame(minHeight: note.items.isEmpty ? 0 : 50, maxHeight: .infinity)
-
-                if !note.items.isEmpty {
-                    Divider().opacity(0.3)
-                    checklist(note).frame(minHeight: 40, maxHeight: .infinity)
-                }
+                content(note)
 
                 if !note.images.isEmpty { imageStrip(note) }
                 footer(note)
@@ -53,7 +44,7 @@ struct NoteEditor: View {
     // MARK: Toolbar
 
     @ViewBuilder private func toolbar(_ note: Note) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             if inWindow {
                 Spacer().frame(width: 18) // room for the native close button
                 Image(systemName: "line.3.horizontal")
@@ -71,7 +62,7 @@ struct NoteEditor: View {
                 .foregroundStyle(Color.black.opacity(0.85))
                 .frame(minWidth: 35, maxWidth: .infinity)
 
-            Button { addItem(after: note.items.last?.id) } label: {
+            Button { insert(NoteBlock(), after: focused) } label: {
                 Image(systemName: "checklist")
             }
             .help("Add todo")
@@ -91,13 +82,19 @@ struct NoteEditor: View {
                 ForEach(NoteColor.allCases, id: \.self) { c in
                     Button(c.rawValue.capitalized) { store.update(id) { $0.color = c } }
                 }
-                Divider()
-                Button(note.mode == .desktop ? "Keep on top of other windows" : "Let other windows cover it") {
-                    store.update(id, touch: false) { $0.mode = $0.mode == .desktop ? .onTop : .desktop }
-                }
             } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("Note options")
+
+            Button {
+                store.update(id, touch: false) { $0.mode = $0.mode == .desktop ? .onTop : .desktop }
+            } label: {
+                ActionIcon(systemName: note.mode == .onTop ? "square.stack.3d.up.fill" : "square.stack.3d.up")
+                    .background(Color.black.opacity(note.mode == .onTop ? 0.13 : 0), in: RoundedRectangle(cornerRadius: 5))
+            }
+            .help("Always on top")
+            .accessibilityLabel("Always on top")
+            .accessibilityAddTraits(note.mode == .onTop ? .isSelected : [])
 
             if !inWindow {
                 PinButton(isPinned: note.pinned) {
@@ -114,32 +111,94 @@ struct NoteEditor: View {
         .buttonStyle(.plain)
         .font(.system(size: 12))
         .foregroundStyle(Color.black.opacity(0.6))
-        .frame(height: inWindow ? 26 : 28)
+        .frame(height: inWindow ? 28 : 36)
     }
 
-    // MARK: Checklist
+    // MARK: Note content
 
-    private func checklist(_ note: Note) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(note.items) { item in row(item) }
-                Button { addItem(after: nil) } label: {
-                    Label("Add todo", systemImage: "plus").font(.system(size: 12))
+    private func content(_ note: Note) -> some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(note.blocks) { block in
+                        Group {
+                            if block.isTodo {
+                                todoRow(block)
+                            } else {
+                                blockField(block, prompt: "Write a note…")
+                            }
+                        }
+                        .id(block.id)
+                        .contextMenu {
+                            Button("Add Text Below") { insert(.paragraph(), after: block.id) }
+                            Button("Add Todo Below") { insert(NoteBlock(), after: block.id) }
+                            Button("Remove", role: .destructive) { removeBlock(block.id, focusPrevious: false) }
+                        }
+                    }
+                    HStack(spacing: 12) {
+                        Button { insert(.paragraph(), after: focused) } label: {
+                            Label("Add text", systemImage: "text.alignleft")
+                        }
+                        Button { insert(NoteBlock(), after: focused) } label: {
+                            Label("Add todo", systemImage: "plus")
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
                 }
-                .buttonStyle(.plain).foregroundStyle(.secondary).padding(.top, 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxHeight: .infinity)
+            .onChange(of: focused) { _, target in
+                if let target { scroll.scrollTo(target) }
+            }
         }
         .background {
-            ChecklistTabMonitor { direction in
-                guard let item = focused else { return false }
-                store.indentItem(id, item, by: direction)
+            NoteEditingKeyMonitor { direction in
+                guard let target = focused,
+                      store.note(id)?.blocks.first(where: { $0.id == target })?.isTodo == true else { return false }
+                store.indentItem(id, target, by: direction)
+                return true
+            } deleteLine: { editor in
+                guard let target = focused, let blocks = store.note(id)?.blocks,
+                      let block = blocks.first(where: { $0.id == target }),
+                      block.text == editor.string else { return false }
+                let selection = editor.selectedRange()
+                guard selection.length == 0 else { return false }
+                let text = editor.string as NSString
+                let line = text.lineRange(for: selection)
+                guard selection.location == line.location else { return false }
+
+                if line.length == text.length {
+                    guard blocks.count > 1 || block.isTodo || !block.text.isEmpty else { return false }
+                    removeBlock(target, focusPrevious: true)
+                } else {
+                    var removal = line
+                    if NSMaxRange(line) == text.length, line.location > 0 {
+                        var contentsEnd = 0
+                        text.getLineStart(nil, end: nil, contentsEnd: &contentsEnd,
+                                          for: NSRange(location: line.location - 1, length: 0))
+                        removal = NSRange(location: contentsEnd, length: text.length - contentsEnd)
+                    }
+                    editor.insertText("", replacementRange: removal)
+                }
                 return true
             }
         }
     }
 
-    private func row(_ item: TodoItem) -> some View {
+    private func blockField(_ block: NoteBlock, prompt: String) -> some View {
+        TextField(prompt, text: store.blockTextBinding(id, block.id), axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focused($focused, equals: block.id)
+
+    }
+
+    private func todoRow(_ item: NoteBlock) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Button { toggle(item.id) } label: {
                 Image(systemName: item.done ? "checkmark.square.fill" : "square")
@@ -148,22 +207,16 @@ struct NoteEditor: View {
             }
             .buttonStyle(.plain)
 
-            TextField("To do…", text: store.itemTextBinding(id, item.id), axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
+            blockField(item, prompt: "To do…")
                 .strikethrough(item.done)
                 .opacity(item.done ? 0.5 : 1)
-                .focused($focused, equals: item.id)
-                .onSubmit { addItem(after: item.id) }
-                .onKeyPress(.delete) {
-                    // Backspace on an empty item removes it
-                    guard store.note(id)?.items.first(where: { $0.id == item.id })?.text.isEmpty == true else { return .ignored }
-                    removeItem(item.id, focusPrevious: true)
+                .onKeyPress(.return) {
+                    insert(NoteBlock(), after: item.id)
                     return .handled
                 }
 
             if hovered == item.id {
-                Button { removeItem(item.id, focusPrevious: false) } label: {
+                Button { removeBlock(item.id, focusPrevious: false) } label: {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
@@ -199,7 +252,7 @@ struct NoteEditor: View {
             }
             Spacer()
             if note.items.contains(where: \.done) {
-                Button("Clear done") { store.update(id) { $0.items.removeAll(where: \.done) } }
+                Button("Clear done") { store.update(id) { $0.blocks.removeAll { $0.isTodo && $0.done } } }
                     .buttonStyle(.plain)
             }
         }
@@ -211,45 +264,55 @@ struct NoteEditor: View {
 
     private func toggle(_ itemID: UUID) {
         store.update(id) { n in
-            if let i = n.items.firstIndex(where: { $0.id == itemID }) { n.items[i].done.toggle() }
+            if let i = n.blocks.firstIndex(where: { $0.id == itemID }) { n.blocks[i].done.toggle() }
         }
     }
 
-    private func addItem(after itemID: UUID?) {
-        let new = TodoItem()
-        store.update(id) { n in
-            if let itemID, let i = n.items.firstIndex(where: { $0.id == itemID }) {
-                n.items.insert(TodoItem(id: new.id, indentation: n.items[i].depth), at: i + 1)
+    private func insert(_ block: NoteBlock, after blockID: UUID?) {
+        store.update(id) { note in
+            if let blockID, let index = note.blocks.firstIndex(where: { $0.id == blockID }) {
+                var inserted = block
+                if block.isTodo && note.blocks[index].isTodo {
+                    inserted.indentation = note.blocks[index].depth
+                }
+                note.blocks.insert(inserted, at: index + 1)
+            } else if note.blocks.count == 1, note.blocks[0].text.isEmpty {
+                note.blocks = [block]
             } else {
-                n.items.append(new)
+                note.blocks.append(block)
             }
         }
-        DispatchQueue.main.async { focused = new.id }
+        DispatchQueue.main.async { focused = block.id }
     }
 
-    private func removeItem(_ itemID: UUID, focusPrevious: Bool) {
-        var prev: UUID?
-        store.update(id) { n in
-            guard let i = n.items.firstIndex(where: { $0.id == itemID }) else { return }
-            if i > 0 { prev = n.items[i - 1].id }
-            n.items.remove(at: i)
+    private func removeBlock(_ blockID: UUID, focusPrevious: Bool) {
+        var nextFocus: UUID?
+        store.update(id) { note in
+            guard let index = note.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+            note.blocks.remove(at: index)
+            if note.blocks.isEmpty { note.blocks = [.paragraph()] }
+            nextFocus = note.blocks[max(0, index - 1)].id
         }
-        if focusPrevious, let prev { DispatchQueue.main.async { focused = prev } }
+        if focusPrevious, let nextFocus { DispatchQueue.main.async { focused = nextFocus } }
     }
+
 }
 
-/// Catch the physical Tab key before the native field editor uses it for focus traversal.
-private struct ChecklistTabMonitor: NSViewRepresentable {
+/// Handle row editing keys before the native field editor processes them.
+private struct NoteEditingKeyMonitor: NSViewRepresentable {
     let indent: (Int) -> Bool
+    let deleteLine: (NSTextView) -> Bool
 
     func makeNSView(context: Context) -> KeyMonitorView { KeyMonitorView(frame: .zero) }
 
     func updateNSView(_ view: KeyMonitorView, context: Context) {
         view.indent = indent
+        view.deleteLine = deleteLine
     }
 
     final class KeyMonitorView: NSView {
         var indent: ((Int) -> Bool)?
+        var deleteLine: ((NSTextView) -> Bool)?
         private var monitor: Any?
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -259,12 +322,18 @@ private struct ChecklistTabMonitor: NSViewRepresentable {
             guard newWindow != nil else { return }
 
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard event.keyCode == 48, let self, let window = self.window,
-                      event.window === window, window.firstResponder is NSTextView else { return event }
+                guard let self, let window = self.window, event.window === window,
+                      let editor = window.firstResponder as? NSTextView,
+                      !editor.hasMarkedText() else { return event }
                 let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-                guard modifiers.isEmpty || modifiers == .shift,
-                      self.indent?(modifiers == .shift ? -1 : 1) == true else { return event }
-                return nil
+                switch event.keyCode {
+                case 48 where modifiers.isEmpty || modifiers == .shift:
+                    return self.indent?(modifiers == .shift ? -1 : 1) == true ? nil : event
+                case 51 where modifiers.isEmpty && !event.isARepeat:
+                    return self.deleteLine?(editor) == true ? nil : event
+                default:
+                    return event
+                }
             }
         }
     }

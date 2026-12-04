@@ -7,12 +7,14 @@ struct PinButton: View {
 
     var body: some View {
         Button(action: action) {
-            ActionIcon(systemName: isPinned ? "pin.fill" : "pin")
-                .font(.system(size: 16))
+            Image(systemName: isPinned ? "pin.fill" : "pin")
+                .font(.system(size: 18, weight: .medium))
+                .frame(width: 38, height: 36)
                 .background(
-                    Color.black.opacity(isHovered ? 0.08 : 0),
+                    Color.black.opacity(isHovered || isPinned ? 0.16 : 0.07),
                     in: RoundedRectangle(cornerRadius: 5)
                 )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }

@@ -8,6 +8,7 @@ struct NoteTests {
         let tests: [(String, () throws -> Void)] = [
             ("Legacy text JSON", suite.testLoadsLegacyTextNote),
             ("Legacy checklist JSON", suite.testLoadsLegacyChecklist),
+            ("Legacy mixed JSON", suite.testLoadsLegacyMixedNote),
             ("Mixed note JSON round trip", suite.testMixedNoteJSONRoundTripInEitherMode),
             ("Mixed note display title and search", suite.testDisplayTitleAndSearchOnMixedNotes),
             ("Mixed note Markdown export and paste", suite.testMixedNoteMarkdownExportAndPasteRoundTrip)
@@ -72,6 +73,21 @@ struct NoteTests {
         try expectEqual(note.doneCount, 1)
     }
 
+    func testLoadsLegacyMixedNote() throws {
+        let json = """
+        [{
+            "body": "Existing text",
+            "items": [
+                {"id": "56A9572C-0700-4C0C-A8CF-0ECCC9CA009E", "text": "Existing todo", "done": true}
+            ]
+        }]
+        """
+        let note = try unwrap(NoteJSON.decode(Data(json.utf8)).first)
+        try expectEqual(note.blocks.map(\.text), ["Existing text", "Existing todo"])
+        try expectEqual(note.blocks.map(\.isTodo), [false, true])
+        try expectEqual(note.doneCount, 1)
+    }
+
     func testMixedNoteJSONRoundTripInEitherMode() throws {
         var note = mixedNote
         note.images = ["venue.png"]
@@ -104,11 +120,11 @@ struct NoteTests {
         }
 
         note.title = " \n"
-        note.body = " \nCall the venue\nConfirm opening hours"
+        note.blocks = [.paragraph(" \nCall the venue\nConfirm opening hours"), NoteBlock(text: "Book tickets")]
         try expectEqual(note.displayTitle, "Call the venue")
-        note.body = " \n"
+        note.blocks[0].text = " \n"
         try expectEqual(note.displayTitle, "Book tickets")
-        note.items = [TodoItem(text: " ")]
+        note.blocks[1].text = " "
         try expectEqual(note.displayTitle, "Untitled sticky")
     }
 
@@ -120,9 +136,9 @@ struct NoteTests {
         # Weekend plans
 
         Call the venue
-        Confirm opening hours
         - [ ] Book tickets
-        - [x] Reserve hotel
+        Confirm opening hours
+            - [x] Reserve hotel
         """)
 
         var pasted = Note()
@@ -132,17 +148,20 @@ struct NoteTests {
         try expectEqual(pasted.body, original.body)
         try expectEqual(pasted.items.map(\.text), original.nonEmptyItems.map(\.text))
         try expectEqual(pasted.items.map(\.done), original.nonEmptyItems.map(\.done))
+        try expectEqual(pasted.items.map(\.depth), [0, 1])
+        try expectEqual(pasted.blocks.map(\.isTodo), [false, true, false, true])
         try expectEqual(MarkdownExport.markdown(pasted, imageURL: imageURL), markdown)
     }
 
     private var mixedNote: Note {
         var note = Note()
         note.title = "  Weekend plans  "
-        note.body = "Call the venue\nConfirm opening hours"
-        note.items = [
-            TodoItem(text: " "),
-            TodoItem(text: "Book tickets"),
-            TodoItem(text: "Reserve hotel", done: true)
+        note.blocks = [
+            .paragraph("Call the venue"),
+            NoteBlock(text: " "),
+            NoteBlock(text: "Book tickets"),
+            .paragraph("Confirm opening hours"),
+            NoteBlock(text: "Reserve hotel", done: true, indentation: 1)
         ]
         return note
     }

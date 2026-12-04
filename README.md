@@ -15,10 +15,10 @@ Tack is for small lists and scraps of text, like a packing list, today's errands
 ## Features
 
 - **Compact cards menu**. The menu bar popover shows stickies in a two-column grid of compact cards, with short text and to-do previews and completion counts. Search across titles, note text and to-dos, or click a card to open it.
-- **Mixed text and to-dos**. Write in the note body and use **Add todo** in the toolbar to add checkable items below it. In the to-do list, Return adds an item, Backspace on an empty item removes it, and **Clear done** removes checked items.
+- **Mixed text and to-dos**. Text and checkboxes share one editor. Use **Add text** or **Add todo** to insert below the focused block, or right-click a block to insert directly below it. In a to-do, Return adds another item, Backspace at the start of a line removes it, and **Clear done** removes checked items.
 - **Images**: paste with ⌘V (screenshots, copied images, image files from Finder) or drag them in. Click a thumbnail to open it full size.
 - **Copy as Markdown** includes the title, note text, to-dos as `- [ ]` or `- [x]` items, and any image links.
-- **Pin to desktop**. Use the larger pin button on a card or in the popover editor to pin or unpin a sticky. The pin icon fills in when the sticky is pinned. A pinned sticky opens in its own window. Drag it by its top bar (or ⌘-drag from anywhere on it) across any of your displays, resize it, and change its colour. Each one has two modes:
+- **Pin to desktop**. Use the larger pin button on a card or in the popover editor to pin or unpin a sticky. The pin icon fills in when the sticky is pinned. A pinned sticky opens in its own window. Drag it by its top bar (or ⌘-drag from anywhere on it) across any of your displays, resize it, and change its colour. Use the **Always on top** button in the header to switch between two modes:
   - *Normal*: an ordinary window that shows on every Space; other apps can cover it.
   - *Always on top*: floats above everything.
   Closing a pinned window only unpins the sticky. Nothing is deleted.

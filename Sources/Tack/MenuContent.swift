@@ -141,7 +141,7 @@ struct MenuContent: View {
             .foregroundStyle(.black.opacity(0.5))
         }
         .padding(8)
-        .frame(maxWidth: .infinity, minHeight: 88, maxHeight: 88, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 96, maxHeight: 96, alignment: .topLeading)
         .help(note.updatedAt.formatted(.relative(presentation: .named)))
         .background(note.color.color, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())

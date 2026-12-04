@@ -1,11 +1,19 @@
 import Foundation
 import CoreGraphics
 
-struct TodoItem: Codable, Identifiable, Equatable {
+struct NoteBlock: Codable, Identifiable, Equatable {
     var id = UUID()
     var text: String = ""
     var done: Bool = false
     var indentation: Int? = nil
+
+    var isText: Bool? = nil
+
+    static func paragraph(_ text: String = "") -> Self {
+        Self(text: text, isText: true)
+    }
+
+    var isTodo: Bool { isText != true }
 
     static let maxDepth = 5
     var depth: Int { max(0, min(Self.maxDepth, indentation ?? 0)) }
@@ -37,8 +45,7 @@ struct Note: Codable, Identifiable, Equatable {
     var id = UUID()
     var title: String = ""
     var kind: NoteKind = .text
-    var body: String = ""
-    var items: [TodoItem] = []
+    var blocks: [NoteBlock] = [.paragraph()]
     var images: [String] = []      // file names in ImageStore.dir
     var color: NoteColor = .yellow
     var createdAt = Date()
@@ -50,14 +57,22 @@ struct Note: Codable, Identifiable, Equatable {
 
     init() {}
 
+    private enum LegacyKeys: String, CodingKey { case body, items }
+
     // Tolerant decoding so notes saved by older versions still load.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
-        items = try c.decodeIfPresent([TodoItem].self, forKey: .items) ?? []
-        kind = try c.decodeIfPresent(NoteKind.self, forKey: .kind) ?? (c.contains(.body) ? .text : .checklist)
-        body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        let legacy = try decoder.container(keyedBy: LegacyKeys.self)
+        kind = try c.decodeIfPresent(NoteKind.self, forKey: .kind) ?? (legacy.contains(.body) ? .text : .checklist)
+        if let saved = try c.decodeIfPresent([NoteBlock].self, forKey: .blocks) {
+            blocks = saved
+        } else {
+            let body = try legacy.decodeIfPresent(String.self, forKey: .body) ?? ""
+            let items = try legacy.decodeIfPresent([NoteBlock].self, forKey: .items) ?? []
+            blocks = body.isEmpty && !items.isEmpty ? items : [.paragraph(body)] + items
+        }
         images = try c.decodeIfPresent([String].self, forKey: .images) ?? []
         color = try c.decodeIfPresent(NoteColor.self, forKey: .color) ?? .yellow
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
@@ -71,21 +86,25 @@ struct Note: Codable, Identifiable, Equatable {
     var displayTitle: String {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !t.isEmpty { return t }
-        if let line = body.split(whereSeparator: \.isNewline).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
-            return String(line)
+        for block in blocks {
+            if let line = block.text.split(whereSeparator: \.isNewline).first(where: {
+                !$0.trimmingCharacters(in: .whitespaces).isEmpty
+            }) {
+                return block.isTodo ? block.text : String(line)
+            }
         }
-        if let first = nonEmptyItems.first { return first.text }
         return "Untitled sticky"
     }
-    /// A note can hold plain text and todo lines at once; `kind` is only legacy / a view hint.
+
+    var body: String { blocks.filter { !$0.isTodo }.map(\.text).joined(separator: "\n") }
+    var items: [NoteBlock] { blocks.filter(\.isTodo) }
     var hasBody: Bool { !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var hasItems: Bool { !nonEmptyItems.isEmpty }
     var doneCount: Int { nonEmptyItems.filter(\.done).count }
 
     func matches(_ query: String) -> Bool {
         let q = query.lowercased()
-        return title.lowercased().contains(q) || body.lowercased().contains(q)
-            || items.contains { $0.text.lowercased().contains(q) }
+        return title.lowercased().contains(q) || blocks.contains { $0.text.lowercased().contains(q) }
     }
-    var nonEmptyItems: [TodoItem] { items.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty } }
+    var nonEmptyItems: [NoteBlock] { items.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty } }
 }
