@@ -35,7 +35,7 @@ enum ImageStore {
     }
 }
 
-/// Routes ⌘V with an image on the clipboard to whichever sticky is in front.
+/// Routes ⌘V with an image on the clipboard, and the text size keys, to whichever sticky is in front.
 @MainActor
 enum PasteRouter {
     static var popoverNote: UUID?
@@ -43,9 +43,25 @@ enum PasteRouter {
 
     static func install() {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            if let steps = fontSizeSteps(for: e), let id = target() {
+                NoteStore.shared.stepFontSize(id, steps)
+                return nil
+            }
             let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
             guard mods == .command, e.charactersIgnoringModifiers == "v", let id = target() else { return e }
             return pasteImages(into: id) ? nil : e
+        }
+    }
+
+    /// ⌘+ / ⌘= bigger, ⌘− smaller, ⌘0 default. Shift is allowed because many layouts need it for "+".
+    private static func fontSizeSteps(for e: NSEvent) -> Int? {
+        let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard mods == .command || mods == [.command, .shift] else { return nil }
+        switch e.charactersIgnoringModifiers {
+        case "+", "=": return 1
+        case "-", "_": return -1
+        case "0": return 0
+        default: return nil
         }
     }
 

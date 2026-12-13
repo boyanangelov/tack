@@ -57,6 +57,10 @@ final class NoteStore: ObservableObject {
         update(id) { $0.archived = archived; if archived { $0.pinned = false } }
     }
 
+    func stepFontSize(_ id: UUID, _ steps: Int) {
+        update(id, touch: false) { $0.stepFontSize(steps) }
+    }
+
     func indentItem(_ id: UUID, _ itemID: UUID, by amount: Int) {
         guard let block = note(id)?.blocks.first(where: { $0.id == itemID }), block.isTodo else { return }
         let depth = max(0, min(NoteBlock.maxDepth, block.depth + amount))

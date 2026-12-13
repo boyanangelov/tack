@@ -6,6 +6,7 @@ struct NoteTests {
     static func main() {
         let suite = NoteTests()
         let tests: [(String, () throws -> Void)] = [
+            ("Text size stepping and JSON", suite.testTextSizeSteppingAndJSON),
             ("Legacy text JSON", suite.testLoadsLegacyTextNote),
             ("Legacy checklist JSON", suite.testLoadsLegacyChecklist),
             ("Legacy mixed JSON", suite.testLoadsLegacyMixedNote),
@@ -25,6 +26,20 @@ struct NoteTests {
         }
         print("\(tests.count) tests, \(failures) failures")
         if failures > 0 { exit(1) }
+    }
+
+    func testTextSizeSteppingAndJSON() throws {
+        var note = Note()
+        try expectEqual(note.textSize, 13)
+        note.stepFontSize(1)
+        try expectEqual(note.textSize, 15)
+        try expectEqual(try NoteJSON.decode(NoteJSON.encode([note]))[0].fontSize, 15)
+        note.stepFontSize(100)
+        try expectEqual(note.textSize, 29)
+        note.stepFontSize(-100)
+        try expectEqual(note.textSize, 9)
+        note.stepFontSize(0)
+        try expectEqual(note.fontSize, nil)
     }
 
     func testLoadsLegacyTextNote() throws {

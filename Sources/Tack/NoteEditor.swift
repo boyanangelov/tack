@@ -14,6 +14,8 @@ struct NoteEditor: View {
     @State private var copied = false
     @State private var dropTargeted = false
 
+    private var textSize: CGFloat { CGFloat(store.note(id)?.textSize ?? Note.defaultFontSize) }
+
     var body: some View {
         if let note = store.note(id) {
             VStack(alignment: .leading, spacing: 4) {
@@ -58,7 +60,7 @@ struct NoteEditor: View {
 
             TextField("Title", text: store.titleBinding(id))
                 .textFieldStyle(.plain)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: min(textSize + 1, 16), weight: .semibold))  // the toolbar height is fixed
                 .foregroundStyle(Color.black.opacity(0.85))
                 .frame(minWidth: 35, maxWidth: .infinity)
 
@@ -78,6 +80,13 @@ struct NoteEditor: View {
 
             Menu {
                 Button("Paste Markdown") { store.pasteMarkdown(into: id) }
+                Divider()
+                Button("Bigger Text (⌘+)") { store.stepFontSize(id, 1) }
+                    .disabled(note.textSize >= Note.fontSizeRange.upperBound)
+                Button("Smaller Text (⌘−)") { store.stepFontSize(id, -1) }
+                    .disabled(note.textSize <= Note.fontSizeRange.lowerBound)
+                Button("Default Text Size (⌘0)") { store.stepFontSize(id, 0) }
+                    .disabled(note.textSize == Note.defaultFontSize)
                 Divider()
                 ForEach(NoteColor.allCases, id: \.self) { c in
                     Button(c.rawValue.capitalized) { store.update(id) { $0.color = c } }
@@ -192,23 +201,35 @@ struct NoteEditor: View {
     private func blockField(_ block: NoteBlock, prompt: String) -> some View {
         TextField(prompt, text: store.blockTextBinding(id, block.id), axis: .vertical)
             .textFieldStyle(.plain)
-            .font(.system(size: 13))
+            .font(.system(size: textSize))
             .frame(maxWidth: .infinity, alignment: .leading)
             .focused($focused, equals: block.id)
 
     }
 
     private func todoRow(_ item: NoteBlock) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        // The multiline TextField does not render strikethrough, so draw it with Text outside editing.
+        let showsCompletedText = item.done && focused != item.id && !item.text.isEmpty
+
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
             Button { toggle(item.id) } label: {
                 Image(systemName: item.done ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 14))
+                    .font(.system(size: textSize + 1))
                     .foregroundStyle(item.done ? Color.black.opacity(0.45) : Color.black.opacity(0.7))
             }
             .buttonStyle(.plain)
 
             blockField(item, prompt: "To do…")
-                .strikethrough(item.done)
+                .foregroundStyle(showsCompletedText ? Color.clear : Color.primary)
+                .overlay(alignment: .topLeading) {
+                    if showsCompletedText {
+                        Text(item.text)
+                            .font(.system(size: textSize))
+                            .strikethrough()
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .opacity(item.done ? 0.5 : 1)
                 .onKeyPress(.return) {
                     insert(NoteBlock(), after: item.id)

@@ -54,6 +54,23 @@ struct Note: Codable, Identifiable, Equatable {
     var pinned = false
     var mode: PinMode = .desktop
     var frame: Rect?
+    var fontSize: Double? = nil    // nil = default
+
+    static let defaultFontSize: Double = 13
+    static let fontSizeStep: Double = 2
+    static let fontSizeRange: ClosedRange<Double> = 9...29
+
+    var textSize: Double { Self.clampFontSize(fontSize ?? Self.defaultFontSize) }
+
+    /// Moves the text size by whole steps; 0 goes back to the default.
+    mutating func stepFontSize(_ steps: Int) {
+        let size = steps == 0 ? Self.defaultFontSize : Self.clampFontSize(textSize + Double(steps) * Self.fontSizeStep)
+        fontSize = size == Self.defaultFontSize ? nil : size
+    }
+
+    private static func clampFontSize(_ size: Double) -> Double {
+        min(fontSizeRange.upperBound, max(fontSizeRange.lowerBound, size))
+    }
 
     init() {}
 
@@ -81,6 +98,7 @@ struct Note: Codable, Identifiable, Equatable {
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         mode = try c.decodeIfPresent(PinMode.self, forKey: .mode) ?? .desktop
         frame = try c.decodeIfPresent(Rect.self, forKey: .frame)
+        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize)
     }
 
     var displayTitle: String {
