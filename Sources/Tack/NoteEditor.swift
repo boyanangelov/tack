@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The sticky itself — plain text or a checklist, plus pasted images.
-/// Used both in pinned desktop windows and in the menu bar popover.
+/// Used both in pinned desktop windows and in the main Tack window.
 struct NoteEditor: View {
     @EnvironmentObject var store: NoteStore
     let id: UUID
@@ -18,65 +18,111 @@ struct NoteEditor: View {
 
     var body: some View {
         if let note = store.note(id) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 0) {
+                // Top accent bar: thin muted color rule
+                Rectangle()
+                    .fill(note.color.accent)
+                    .frame(height: inWindow ? 2 : 3)
+
                 toolbar(note)
-                Divider().opacity(0.4)
+                    .padding(.horizontal, inWindow ? 10 : 20)
+
+                Rectangle()
+                    .fill(Cyber.line)
+                    .frame(height: 1)
 
                 content(note)
+                    .padding(.horizontal, inWindow ? 12 : 24)
+                    .padding(.top, inWindow ? 10 : 16)
+                    .padding(.bottom, 8)
 
-                if !note.images.isEmpty { imageStrip(note) }
+                if !note.images.isEmpty {
+                    imageStrip(note)
+                        .padding(.horizontal, inWindow ? 12 : 24)
+                        .padding(.bottom, 8)
+                }
+
+                Rectangle()
+                    .fill(Cyber.line)
+                    .frame(height: 1)
+
                 footer(note)
+                    .padding(.horizontal, inWindow ? 12 : 24)
+                    .padding(.vertical, 8)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, inWindow ? 2 : 6)
-            .padding(.bottom, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(note.color.color)
-            .overlay(dropTargeted ? RoundedRectangle(cornerRadius: 6).stroke(Color.black.opacity(0.35), lineWidth: 2).padding(3) : nil)
+            .overlay(
+                Rectangle().stroke(
+                    dropTargeted ? Cyber.ink : (inWindow ? Cyber.line : Color.clear),
+                    lineWidth: dropTargeted ? 2 : 1
+                )
+            )
             .onDrop(of: [.image, .fileURL], isTargeted: $dropTargeted) { PasteRouter.handleDrop($0, into: id) }
-            .environment(\.colorScheme, .light)
-            .foregroundStyle(Color.black.opacity(0.85))
-            .onAppear { if !inWindow { PasteRouter.popoverNote = id } }
-            .onDisappear { if !inWindow, PasteRouter.popoverNote == id { PasteRouter.popoverNote = nil } }
+            .foregroundStyle(Cyber.ink)
+            .onAppear { if !inWindow { PasteRouter.activeNote = id } }
+            .onDisappear { if !inWindow, PasteRouter.activeNote == id { PasteRouter.activeNote = nil } }
+            .onExitCommand { if !inWindow { onBack?() } }
         } else {
-            Text("This sticky was deleted.").padding()
+            Text("This sticky was deleted.")
+                .font(Cyber.font(14))
+                .foregroundStyle(Cyber.muted)
+                .padding()
         }
     }
 
     // MARK: Toolbar
 
     @ViewBuilder private func toolbar(_ note: Note) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             if inWindow {
-                Spacer().frame(width: 18) // room for the native close button
-                Image(systemName: "line.3.horizontal")
-                    .foregroundStyle(Color.black.opacity(0.35))
-                    .frame(width: 20)
+                Spacer().frame(width: 22) // room for the native close button
+                HatchView(spacing: 4, lineWidth: 0.8)
+                    .frame(width: 24, height: 14)
+                    .overlay(Rectangle().stroke(Cyber.line, lineWidth: 1))
                     .help("Drag note")
             } else if let onBack {
-                Button(action: onBack) { Image(systemName: "chevron.left") }
-                    .help("Back to all stickies")
+                Button(action: onBack) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11, weight: .regular))
+                        Text("Back")
+                            .font(Cyber.font(12.5))
+                    }
+                    .foregroundStyle(Cyber.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .overlay(Rectangle().stroke(Cyber.line, lineWidth: 1))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Back to all stickies (Esc)")
             }
 
-            TextField("Title", text: store.titleBinding(id))
+            TextField("Untitled sticky", text: store.titleBinding(id))
                 .textFieldStyle(.plain)
-                .font(.system(size: min(textSize + 1, 16), weight: .semibold))  // the toolbar height is fixed
-                .foregroundStyle(Color.black.opacity(0.85))
-                .frame(minWidth: 35, maxWidth: .infinity)
+                .font(Cyber.font(inWindow ? min(textSize + 1, 16) : 18))
+                .foregroundStyle(Cyber.ink)
+                .frame(minWidth: 40, maxWidth: .infinity)
+                .padding(.leading, inWindow ? 2 : 6)
 
             Button { insert(NoteBlock(), after: focused) } label: {
-                Image(systemName: "checklist")
+                ActionIcon(systemName: "checklist")
             }
+            .buttonStyle(.plain)
             .help("Add todo")
 
             Button {
                 MarkdownExport.copy(note)
                 copied = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
-            } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
-                .help("Copy as Markdown (⌘⇧C)")
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-                .accessibilityLabel("Copy as Markdown")
+            } label: {
+                ActionIcon(systemName: copied ? "checkmark" : "doc.on.doc")
+            }
+            .buttonStyle(.plain)
+            .help("Copy as Markdown (⌘⇧C)")
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+            .accessibilityLabel("Copy as Markdown")
 
             Menu {
                 Button("Paste Markdown") { store.pasteMarkdown(into: id) }
@@ -89,24 +135,41 @@ struct NoteEditor: View {
                     .disabled(note.textSize == Note.defaultFontSize)
                 Divider()
                 ForEach(NoteColor.allCases, id: \.self) { c in
-                    Button(c.rawValue.capitalized) { store.update(id) { $0.color = c } }
+                    Button {
+                        store.update(id) { $0.color = c }
+                    } label: {
+                        HStack {
+                            Text(c.rawValue.capitalized)
+                            if note.color == c { Image(systemName: "checkmark") }
+                        }
+                    }
                 }
-            } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help("Note options")
+            } label: {
+                ActionIcon(systemName: "ellipsis")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Note options")
 
             Button {
                 store.update(id, touch: false) { $0.mode = $0.mode == .desktop ? .onTop : .desktop }
             } label: {
-                ActionIcon(systemName: note.mode == .onTop ? "square.stack.3d.up.fill" : "square.stack.3d.up")
-                    .background(Color.black.opacity(note.mode == .onTop ? 0.13 : 0), in: RoundedRectangle(cornerRadius: 5))
+                Image(systemName: note.mode == .onTop ? "square.stack.3d.up.fill" : "square.stack.3d.up")
+                    .font(.system(size: 11.5, weight: .regular))
+                    .foregroundStyle(note.mode == .onTop ? Cyber.paper : Cyber.ink)
+                    .frame(width: 26, height: 26)
+                    .background(note.mode == .onTop ? Cyber.ink : Color.clear)
+                    .overlay(Rectangle().stroke(note.mode == .onTop ? Cyber.ink : Color.clear, lineWidth: 1))
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .help("Always on top")
             .accessibilityLabel("Always on top")
             .accessibilityAddTraits(note.mode == .onTop ? .isSelected : [])
 
             if !inWindow {
-                PinButton(isPinned: note.pinned) {
+                PinButton(isPinned: note.pinned, compact: true) {
                     store.update(id, touch: false) { $0.pinned.toggle() }
                 }
             }
@@ -114,13 +177,13 @@ struct NoteEditor: View {
             Button {
                 store.setArchived(id, !note.archived)
                 if !inWindow { onBack?() }
-            } label: { Image(systemName: note.archived ? "tray.and.arrow.up" : "archivebox") }
-                .help(note.archived ? "Restore" : "Archive (keeps it in history)")
+            } label: {
+                ActionIcon(systemName: note.archived ? "tray.and.arrow.up" : "archivebox")
+            }
+            .buttonStyle(.plain)
+            .help(note.archived ? "Restore" : "Archive (keeps it in history)")
         }
-        .buttonStyle(.plain)
-        .font(.system(size: 12))
-        .foregroundStyle(Color.black.opacity(0.6))
-        .frame(height: inWindow ? 28 : 36)
+        .frame(height: inWindow ? 32 : 48)
     }
 
     // MARK: Note content
@@ -128,7 +191,7 @@ struct NoteEditor: View {
     private func content(_ note: Note) -> some View {
         ScrollViewReader { scroll in
             ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     ForEach(note.blocks) { block in
                         Group {
                             if block.isTodo {
@@ -144,18 +207,23 @@ struct NoteEditor: View {
                             Button("Remove", role: .destructive) { removeBlock(block.id, focusPrevious: false) }
                         }
                     }
-                    HStack(spacing: 12) {
+                    HStack(spacing: 14) {
                         Button { insert(.paragraph(), after: focused) } label: {
-                            Label("Add text", systemImage: "text.alignleft")
+                            HStack(spacing: 5) {
+                                Image(systemName: "text.alignleft").font(.system(size: 10.5))
+                                Text("Add text").font(Cyber.font(12))
+                            }
                         }
                         Button { insert(NoteBlock(), after: focused) } label: {
-                            Label("Add todo", systemImage: "plus")
+                            HStack(spacing: 5) {
+                                Image(systemName: "plus").font(.system(size: 10.5))
+                                Text("Add todo").font(Cyber.font(12))
+                            }
                         }
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 4)
+                    .foregroundStyle(Cyber.muted)
+                    .padding(.top, 8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -201,36 +269,45 @@ struct NoteEditor: View {
     private func blockField(_ block: NoteBlock, prompt: String) -> some View {
         TextField(prompt, text: store.blockTextBinding(id, block.id), axis: .vertical)
             .textFieldStyle(.plain)
-            .font(.system(size: textSize))
+            .font(Cyber.font(textSize))
+            .foregroundStyle(Cyber.ink)
             .frame(maxWidth: .infinity, alignment: .leading)
             .focused($focused, equals: block.id)
-
     }
 
     private func todoRow(_ item: NoteBlock) -> some View {
-        // The multiline TextField does not render strikethrough, so draw it with Text outside editing.
         let showsCompletedText = item.done && focused != item.id && !item.text.isEmpty
 
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Button { toggle(item.id) } label: {
-                Image(systemName: item.done ? "checkmark.square.fill" : "square")
-                    .font(.system(size: textSize + 1))
-                    .foregroundStyle(item.done ? Color.black.opacity(0.45) : Color.black.opacity(0.7))
+                ZStack {
+                    Rectangle()
+                        .fill(item.done ? Cyber.ink : Color.clear)
+                        .frame(width: max(13, textSize), height: max(13, textSize))
+                        .overlay(Rectangle().stroke(item.done ? Cyber.ink : Cyber.lineStrong, lineWidth: 1.2))
+                    if item.done {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: max(8, textSize - 4), weight: .medium))
+                            .foregroundStyle(Cyber.paper)
+                    }
+                }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             blockField(item, prompt: "To do…")
-                .foregroundStyle(showsCompletedText ? Color.clear : Color.primary)
+                .foregroundStyle(showsCompletedText ? Color.clear : Cyber.ink)
                 .overlay(alignment: .topLeading) {
                     if showsCompletedText {
                         Text(item.text)
-                            .font(.system(size: textSize))
+                            .font(Cyber.font(textSize))
+                            .foregroundStyle(Cyber.muted)
                             .strikethrough()
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
                 }
-                .opacity(item.done ? 0.5 : 1)
+                .opacity(item.done ? 0.6 : 1)
                 .onKeyPress(.return) {
                     insert(NoteBlock(), after: item.id)
                     return .handled
@@ -238,12 +315,15 @@ struct NoteEditor: View {
 
             if hovered == item.id {
                 Button { removeBlock(item.id, focusPrevious: false) } label: {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .regular))
+                        .foregroundStyle(Cyber.muted)
+                        .frame(width: 18, height: 18)
                 }
-                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .buttonStyle(.plain)
             }
         }
-        .padding(.leading, CGFloat(item.depth) * 12)
+        .padding(.leading, CGFloat(item.depth) * 14)
         .onHover { hovered = $0 ? item.id : (hovered == item.id ? nil : hovered) }
     }
 
@@ -251,34 +331,45 @@ struct NoteEditor: View {
 
     private func imageStrip(_ note: Note) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 ForEach(note.images, id: \.self) { name in ImageThumb(noteID: id, name: name) }
             }
         }
-        .frame(height: 72)
+        .frame(height: 76)
     }
 
     // MARK: Footer
 
     @ViewBuilder private func footer(_ note: Note) -> some View {
-        HStack {
+        HStack(spacing: 10) {
             if note.hasItems {
                 let total = note.nonEmptyItems.count
                 let done = note.nonEmptyItems.filter(\.done).count
-                Text("\(done) of \(total) done")
-                ProgressView(value: Double(done), total: Double(total))
-                    .progressViewStyle(.linear).frame(width: 50).tint(.black.opacity(0.5))
+                Text("\(done)/\(total) done")
+                    .font(Cyber.mono(11))
+                    .foregroundStyle(done == total && total > 0 ? Cyber.green : Cyber.muted)
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Cyber.line)
+                        Rectangle()
+                            .fill(Cyber.ink)
+                            .frame(width: total > 0 ? geo.size.width * CGFloat(done) / CGFloat(total) : 0)
+                    }
+                }
+                .frame(width: 60, height: 3)
             } else if note.images.isEmpty {
                 Text("⌘V or drop to add images")
+                    .font(Cyber.mono(11))
+                    .foregroundStyle(Cyber.muted)
             }
             Spacer()
             if note.items.contains(where: \.done) {
                 Button("Clear done") { store.update(id) { $0.blocks.removeAll { $0.isTodo && $0.done } } }
                     .buttonStyle(.plain)
+                    .font(Cyber.font(11.5))
+                    .foregroundStyle(Cyber.muted)
             }
         }
-        .font(.system(size: 11))
-        .foregroundStyle(Color.black.opacity(0.45))
     }
 
     // MARK: Actions
@@ -316,7 +407,6 @@ struct NoteEditor: View {
         }
         if focusPrevious, let nextFocus { DispatchQueue.main.async { focused = nextFocus } }
     }
-
 }
 
 /// Handle row editing keys before the native field editor processes them.
@@ -360,7 +450,7 @@ private struct NoteEditingKeyMonitor: NSViewRepresentable {
     }
 }
 
-/// A thumbnail: click to open full size in Preview, hover to remove.
+/// A square-cornered thumbnail: click to open full size in Preview, hover to remove.
 struct ImageThumb: View {
     @EnvironmentObject var store: NoteStore
     let noteID: UUID
@@ -373,18 +463,26 @@ struct ImageThumb: View {
                 Image(nsImage: img)
                     .resizable().scaledToFill()
                     .frame(width: 72, height: 72)
-                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                    .clipped()
+                    .overlay(Rectangle().stroke(Cyber.line, lineWidth: 1))
                     .onTapGesture { NSWorkspace.shared.open(ImageStore.url(name)) }
                     .help("Click to open")
             } else {
-                RoundedRectangle(cornerRadius: 5).fill(.black.opacity(0.1)).frame(width: 72, height: 72)
+                Rectangle()
+                    .fill(Cyber.bg2)
+                    .frame(width: 72, height: 72)
+                    .overlay(Rectangle().stroke(Cyber.line, lineWidth: 1))
             }
             if hover {
                 Button { store.removeImage(noteID, name) } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 14))
-                        .foregroundStyle(.white, .black.opacity(0.6))
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(Cyber.paper)
+                        .frame(width: 18, height: 18)
+                        .background(Cyber.ink)
                 }
-                .buttonStyle(.plain).padding(3)
+                .buttonStyle(.plain)
+                .padding(2)
             }
         }
         .onHover { hover = $0 }

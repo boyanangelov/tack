@@ -13,7 +13,7 @@ final class NoteWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         let point = event.locationInWindow
-        let inHandle = (34..<58).contains(point.x) && point.y >= frame.height - 25
+        let inHandle = (34..<64).contains(point.x) && point.y >= frame.height - 34
         if event.type == .leftMouseDown && (inHandle || event.modifierFlags.contains(.command)) {
             dragOffset = point
             makeKeyAndOrderFront(nil)

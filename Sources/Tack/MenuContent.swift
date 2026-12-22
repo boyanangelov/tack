@@ -1,81 +1,305 @@
 import SwiftUI
 import ServiceManagement
 
-/// The popover shown from the menu bar icon: all stickies, search, history (archive).
+enum TackSection: String, CaseIterable, Identifiable {
+    case stickies, pinned, history
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .stickies: return "Stickies"
+        case .pinned:   return "Pinned"
+        case .history:  return "History"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .stickies: return "note.text"
+        case .pinned:   return "pin"
+        case .history:  return "archivebox"
+        }
+    }
+}
+
+/// Shared UI state so menu commands (⌘N, ⇧⌘N, ⌥⌘N, ⌘F) can drive the main window.
+@MainActor
+final class AppNavigation: ObservableObject {
+    static let shared = AppNavigation()
+    @Published var section: TackSection = .stickies
+    @Published var selected: UUID?
+    @Published var focusSearchTrigger: Int = 0
+
+    func createNote(kind: NoteKind, pinned: Bool = false) {
+        let id = NoteStore.shared.create(kind: kind, pinned: pinned)
+        if pinned {
+            PinManager.shared.focus(id)
+        } else {
+            section = .stickies
+            selected = id
+        }
+    }
+}
+
+/// The main Tack desktop window: Cybernetic two-pane layout with hairline sidebar and square note grid.
 struct MenuContent: View {
     @EnvironmentObject var store: NoteStore
-    @State private var selected: UUID?
-    @State private var showArchive = false
+    @ObservedObject private var nav = AppNavigation.shared
     @State private var query = ""
     @State private var launchAtLogin = false
     @State private var loginNeedsApproval = false
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
-        Group {
-            if let selected, store.note(selected) != nil {
-                NoteEditor(id: selected, inWindow: false) { self.selected = nil }
-            } else {
-                list
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: 228)
+
+            Rectangle()
+                .fill(Cyber.line)
+                .frame(width: 1)
+
+            mainPane
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Cyber.paper)
+        .foregroundStyle(Cyber.ink)
+        .frame(minWidth: 640, minHeight: 420)
+        .onAppear(perform: refreshLoginStatus)
+        .onChange(of: nav.focusSearchTrigger) { _, _ in
+            nav.selected = nil
+            searchFocused = true
+        }
+    }
+
+    // MARK: Sidebar
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Brand header
+            HStack(spacing: 10) {
+                TackBrandMark(size: 20)
+                Text("Tack")
+                    .font(Cyber.font(16))
+                    .foregroundStyle(Cyber.ink)
+                Spacer()
             }
-        }
-        .frame(width: 440, height: 480)
-    }
+            .padding(.horizontal, 16)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
 
-    private var filtered: [Note] {
-        let base = showArchive ? store.archive : store.active
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return base }
-        return base.filter { n in
-            n.matches(q)
-        }
-    }
-
-    private var list: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Picker("", selection: $showArchive) {
-                    Text("Stickies (\(store.active.count))").tag(false)
-                    Text("History (\(store.archive.count))").tag(true)
+            // Search box
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11.5, weight: .regular))
+                    .foregroundStyle(Cyber.muted)
+                TextField("Search", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(Cyber.font(13))
+                    .focused($searchFocused)
+                    .onChange(of: query) { _, newValue in
+                        if !newValue.isEmpty, nav.selected != nil { nav.selected = nil }
+                    }
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(Cyber.muted)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .pickerStyle(.segmented).labelsHidden()
-                Button { selected = store.create(kind: .text) } label: { Image(systemName: "square.and.pencil") }
-                    .buttonStyle(.borderless).help("New text sticky")
-                Button { selected = store.create(kind: .checklist) } label: { Image(systemName: "checklist") }
-                    .buttonStyle(.borderless).help("New checklist")
-                Button { _ = store.create(kind: .text, pinned: true) } label: { Image(systemName: "pin") }
-                    .buttonStyle(.borderless).help("New sticky pinned to desktop")
             }
-            TextField("Search", text: $query).textFieldStyle(.roundedBorder)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(Cyber.paper)
+            .overlay(Rectangle().stroke(searchFocused ? Cyber.lineStrong : Cyber.line, lineWidth: 1))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
 
-            if filtered.isEmpty {
-                Spacer()
-                Text(showArchive ? "Archived stickies show up here." : "No stickies yet.\nClick ✎ to create one.")
-                    .multilineTextAlignment(.center).foregroundStyle(.secondary)
-                Spacer()
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                        ForEach(filtered) { note in card(note) }
+            // Navigation items
+            VStack(spacing: 2) {
+                ForEach(TackSection.allCases) { sec in
+                    SidebarNavRow(
+                        title: sec.title,
+                        icon: sec.icon,
+                        count: count(for: sec),
+                        isActive: nav.section == sec && nav.selected == nil
+                    ) {
+                        nav.section = sec
+                        nav.selected = nil
                     }
                 }
             }
+            .padding(.horizontal, 14)
 
-            Divider()
-            HStack {
-                Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
-                    .toggleStyle(.checkbox).font(.caption)
-                if loginNeedsApproval {
-                    Button("Approve…") { SMAppService.openSystemSettingsLoginItems() }
-                        .buttonStyle(.link).font(.caption)
-                        .help("macOS needs you to allow Tack in System Settings → Login Items")
+            // Creation actions
+            VStack(spacing: 6) {
+                CyberButton(title: "New Sticky", systemImage: "plus", primary: true, fullWidth: true) {
+                    nav.createNote(kind: .text)
                 }
+                CyberButton(title: "New Checklist", systemImage: "checklist", fullWidth: true) {
+                    nav.createNote(kind: .checklist)
+                }
+                CyberButton(title: "Pin to Desktop", systemImage: "pin", fullWidth: true) {
+                    nav.createNote(kind: .text, pinned: true)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 18)
+
+            Spacer(minLength: 12)
+
+            Rectangle()
+                .fill(Cyber.line)
+                .frame(height: 1)
+
+            // Footer: Launch at login
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
+                    .toggleStyle(.checkbox)
+                    .font(Cyber.font(12))
+                    .foregroundStyle(Cyber.muted)
+                if loginNeedsApproval {
+                    Button("Approve in System Settings…") { SMAppService.openSystemSettingsLoginItems() }
+                        .buttonStyle(.plain)
+                        .font(Cyber.font(11.5))
+                        .foregroundStyle(Cyber.ink)
+                        .underline()
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .background(Cyber.paper)
+    }
+
+    // MARK: Main Pane
+
+    @ViewBuilder
+    private var mainPane: some View {
+        if let selected = nav.selected, store.note(selected) != nil {
+            NoteEditor(id: selected, inWindow: false) {
+                nav.selected = nil
+            }
+        } else {
+            gridView
+        }
+    }
+
+    private var filtered: [Note] {
+        let base: [Note]
+        switch nav.section {
+        case .stickies: base = store.active
+        case .pinned:   base = store.active.filter(\.pinned)
+        case .history:  base = store.archive
+        }
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return base }
+        return base.filter { $0.matches(q) }
+    }
+
+    private func count(for sec: TackSection) -> Int {
+        switch sec {
+        case .stickies: return store.active.count
+        case .pinned:   return store.active.filter(\.pinned).count
+        case .history:  return store.archive.count
+        }
+    }
+
+    private var gridView: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Header
+            HStack(alignment: .lastTextBaseline, spacing: 12) {
+                Text(query.isEmpty ? nav.section.title : "Search")
+                    .font(Cyber.font(28))
+                    .foregroundStyle(Cyber.ink)
+                Text("\(filtered.count)")
+                    .font(Cyber.mono(12))
+                    .foregroundStyle(Cyber.muted)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .overlay(Capsule().stroke(Cyber.line, lineWidth: 1))
                 Spacer()
-                Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.borderless).font(.caption)
+                if nav.section != .history {
+                    CyberButton(title: "New", systemImage: "square.and.pencil") {
+                        nav.createNote(kind: .text, pinned: nav.section == .pinned)
+                    }
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 22)
+            .padding(.bottom, 16)
+
+            Rectangle()
+                .fill(Cyber.line)
+                .frame(height: 1)
+
+            if filtered.isEmpty {
+                emptyState
+            } else {
+                ScrollView {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 205, maximum: 280), spacing: 14)],
+                        spacing: 14
+                    ) {
+                        ForEach(filtered) { note in
+                            StickyCard(note: note, isArchive: nav.section == .history) {
+                                if note.pinned { PinManager.shared.focus(note.id) }
+                                nav.selected = note.id
+                            } onDuplicate: { id in
+                                nav.section = .stickies
+                                nav.selected = id
+                            }
+                        }
+                    }
+                    .padding(28)
+                }
             }
         }
-        .padding(12)
-        .onAppear(perform: refreshLoginStatus)
+        .background(Cyber.paper)
     }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Spacer()
+            VStack(spacing: 8) {
+                Text(emptyMessage)
+                    .font(Cyber.font(14))
+                    .foregroundStyle(Cyber.muted)
+                    .multilineTextAlignment(.center)
+                if query.isEmpty && nav.section != .history {
+                    CyberButton(
+                        title: nav.section == .pinned ? "Pin a new sticky" : "Create a sticky",
+                        systemImage: nav.section == .pinned ? "pin" : "plus",
+                        primary: true
+                    ) {
+                        nav.createNote(kind: .text, pinned: nav.section == .pinned)
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            .padding(.horizontal, 32)
+            .padding(.vertical, 28)
+            .overlay(
+                Rectangle().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                    .foregroundStyle(Cyber.line)
+            )
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(28)
+    }
+
+    private var emptyMessage: String {
+        if !query.isEmpty { return "No stickies match “\(query)”." }
+        switch nav.section {
+        case .stickies: return "No stickies yet."
+        case .pinned:   return "No stickies pinned to the desktop."
+        case .history:  return "Archived stickies show up here."
+        }
+    }
+
+    // MARK: Login Item
 
     private func refreshLoginStatus() {
         let status = SMAppService.mainApp.status
@@ -92,69 +316,187 @@ struct MenuContent: View {
         refreshLoginStatus()
         if loginNeedsApproval { SMAppService.openSystemSettingsLoginItems() }
     }
+}
 
-    private func card(_ note: Note) -> some View {
+// MARK: - Sidebar Navigation Row
+
+/// Hover draws a hairline box; the active item also gets a hatched right edge (matches Tasks Desktop).
+private struct SidebarNavRow: View {
+    let title: String
+    let icon: String
+    let count: Int
+    let isActive: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(isActive ? Cyber.ink : Cyber.muted)
+                    .frame(width: 16)
+                Text(title)
+                    .font(Cyber.font(13.5))
+                    .foregroundStyle(Cyber.ink)
+                Spacer(minLength: 4)
+                Text("\(count)")
+                    .font(Cyber.mono(11.5))
+                    .foregroundStyle(Cyber.muted)
+                    .padding(.trailing, isActive ? 14 : 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .trailing) {
+                if isActive {
+                    HStack(spacing: 0) {
+                        Rectangle().fill(Cyber.line).frame(width: 1)
+                        HatchView(spacing: 4.5, lineWidth: 0.75)
+                            .frame(width: 11)
+                    }
+                }
+            }
+            .overlay(
+                Rectangle().stroke(
+                    (isActive || hovered) ? Cyber.line : Color.clear,
+                    lineWidth: 1
+                )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+
+// MARK: - Sticky Card
+
+private struct StickyCard: View {
+    @EnvironmentObject var store: NoteStore
+    let note: Note
+    let isArchive: Bool
+    let onOpen: () -> Void
+    let onDuplicate: (UUID) -> Void
+    @State private var hovered = false
+
+    var body: some View {
         let items = note.nonEmptyItems
         let open = items.filter { !$0.done }
         let both = note.hasBody && note.hasItems
         let preview = note.body.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(note.displayTitle).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-            // Two preview lines max; body and open todos share them for mixed notes.
-            if note.hasBody {
-                Text(preview).font(.caption2).lineLimit(both ? 1 : 2).foregroundStyle(.black.opacity(0.7))
+
+        VStack(alignment: .leading, spacing: 0) {
+            // Top bar: hatched when pinned, otherwise thin muted color rule
+            if note.pinned && !isArchive {
+                HatchView(spacing: 4.5, lineWidth: 0.75, color: note.color.accent.opacity(0.65))
+                    .frame(height: 7)
+                Rectangle().fill(Cyber.line).frame(height: 1)
+            } else {
+                Rectangle().fill(note.color.accent).frame(height: 2)
             }
-            if note.hasItems {
-                if open.isEmpty {
-                    Text("All done ✓").font(.caption2).foregroundStyle(.black.opacity(0.5))
-                } else {
-                    ForEach(open.prefix(note.hasBody ? 1 : 2)) { item in
-                        Text("☐ \(item.text)").font(.caption2).lineLimit(1).foregroundStyle(.black.opacity(0.7))
-                    }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(note.displayTitle)
+                    .font(Cyber.font(14))
+                    .foregroundStyle(Cyber.ink)
+                    .lineLimit(1)
+
+                if note.hasBody {
+                    Text(preview)
+                        .font(Cyber.font(12))
+                        .foregroundStyle(Cyber.muted)
+                        .lineLimit(both ? 1 : 3)
                 }
-            }
-            Spacer(minLength: 0)
-            HStack(spacing: 6) {
-                if !items.isEmpty {
-                    Text("\(items.count - open.count)/\(items.count)").font(.caption2.monospacedDigit())
-                }
-                if !note.images.isEmpty {
-                    Label("\(note.images.count)", systemImage: "photo").font(.caption2)
-                }
-                Spacer(minLength: 0)
-                Group {
-                    if showArchive {
-                        Button { store.setArchived(note.id, false) } label: { ActionIcon(systemName: "tray.and.arrow.up") }
-                            .help("Restore")
-                        Button { store.delete(note.id) } label: { ActionIcon(systemName: "trash") }
-                            .help("Delete forever")
+
+                if note.hasItems {
+                    if open.isEmpty {
+                        Text("All done")
+                            .font(Cyber.mono(11))
+                            .foregroundStyle(Cyber.green)
                     } else {
-                        PinButton(isPinned: note.pinned) {
-                            store.update(note.id, touch: false) { $0.pinned.toggle() }
+                        ForEach(open.prefix(note.hasBody ? 1 : 2)) { item in
+                            HStack(spacing: 5) {
+                                Rectangle()
+                                    .stroke(Cyber.lineStrong, lineWidth: 1)
+                                    .frame(width: 8, height: 8)
+                                Text(item.text)
+                                    .font(Cyber.font(12))
+                                    .foregroundStyle(Cyber.muted)
+                                    .lineLimit(1)
+                            }
                         }
-                        Button { store.setArchived(note.id, true) } label: { ActionIcon(systemName: "archivebox") }
-                            .help("Archive")
                     }
                 }
-                .buttonStyle(.plain).font(.caption2).foregroundStyle(.black.opacity(0.55))
+
+                Spacer(minLength: 0)
+
+                HStack(spacing: 6) {
+                    if !items.isEmpty {
+                        Text("\(items.count - open.count)/\(items.count)")
+                            .font(Cyber.mono(11))
+                            .foregroundStyle(Cyber.muted)
+                    }
+                    if !note.images.isEmpty {
+                        HStack(spacing: 3) {
+                            Image(systemName: "photo").font(.system(size: 10))
+                            Text("\(note.images.count)").font(Cyber.mono(11))
+                        }
+                        .foregroundStyle(Cyber.muted)
+                    }
+                    Spacer(minLength: 0)
+                    HStack(spacing: 4) {
+                        if isArchive {
+                            Button { store.setArchived(note.id, false) } label: {
+                                ActionIcon(systemName: "tray.and.arrow.up")
+                            }
+                            .buttonStyle(.plain)
+                            .help("Restore")
+                            Button { store.delete(note.id) } label: {
+                                ActionIcon(systemName: "trash", destructive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Delete forever")
+                        } else {
+                            PinButton(isPinned: note.pinned, compact: true) {
+                                store.update(note.id, touch: false) { $0.pinned.toggle() }
+                            }
+                            Button { store.setArchived(note.id, true) } label: {
+                                ActionIcon(systemName: "archivebox")
+                            }
+                            .buttonStyle(.plain)
+                            .help("Archive")
+                        }
+                    }
+                }
             }
-            .foregroundStyle(.black.opacity(0.5))
+            .padding(12)
         }
-        .padding(8)
-        .frame(maxWidth: .infinity, minHeight: 96, maxHeight: 96, alignment: .topLeading)
-        .help(note.updatedAt.formatted(.relative(presentation: .named)))
-        .background(note.color.color, in: RoundedRectangle(cornerRadius: 8))
+        .frame(maxWidth: .infinity, minHeight: 136, maxHeight: 136, alignment: .topLeading)
+        .background(note.color.color)
+        .overlay(
+            Rectangle().stroke(hovered ? Cyber.lineStrong : Cyber.line, lineWidth: 1)
+        )
         .contentShape(Rectangle())
-        .onTapGesture {
-            if note.pinned { PinManager.shared.focus(note.id) }
-            selected = note.id
-        }
+        .help(note.updatedAt.formatted(.relative(presentation: .named)))
+        .onHover { hovered = $0 }
+        .onTapGesture(perform: onOpen)
         .contextMenu {
             Button("Copy as Markdown") { MarkdownExport.copy(note) }
             Button("Paste Markdown") { store.pasteMarkdown(into: note.id) }
-            Button("Duplicate") { if let id = store.duplicate(note.id) { selected = id } }
+            if !isArchive {
+                Button(note.pinned ? "Unpin from Desktop" : "Pin to Desktop") {
+                    store.update(note.id, touch: false) { $0.pinned.toggle() }
+                }
+                Button("Archive") { store.setArchived(note.id, true) }
+            } else {
+                Button("Restore") { store.setArchived(note.id, false) }
+            }
+            Button("Duplicate") {
+                if let id = store.duplicate(note.id) { onDuplicate(id) }
+            }
+            Divider()
             Button("Delete forever", role: .destructive) { store.delete(note.id) }
         }
-        .environment(\.colorScheme, .light)
     }
 }

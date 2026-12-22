@@ -12,12 +12,16 @@ if [[ "${1:-}" == "--test" ]]; then
   ./build/TackTests
   exit 0
 fi
+if [[ ! -f Resources/AppIcon.icns ]]; then
+  python3 make_icon.py
+fi
 swiftc -sdk "$SDK" -O -swift-version 5 -parse-as-library -target arm64-apple-macosx14.0 \
   -o build/Tack Sources/Tack/*.swift
 APP=build/Tack.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp build/Tack "$APP/Contents/MacOS/Tack"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -26,11 +30,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Tack</string>
   <key>CFBundleIdentifier</key><string>io.github.boyanangelov.tack</string>
   <key>CFBundleExecutable</key><string>Tack</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
-  <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST

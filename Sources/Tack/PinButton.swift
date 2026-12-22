@@ -2,17 +2,22 @@ import SwiftUI
 
 struct PinButton: View {
     let isPinned: Bool
+    var compact: Bool = false
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: isPinned ? "pin.fill" : "pin")
-                .font(.system(size: 18, weight: .medium))
-                .frame(width: 38, height: 36)
-                .background(
-                    Color.black.opacity(isHovered || isPinned ? 0.16 : 0.07),
-                    in: RoundedRectangle(cornerRadius: 5)
+                .font(.system(size: compact ? 11 : 12, weight: .regular))
+                .foregroundStyle(isPinned ? Cyber.paper : Cyber.ink)
+                .frame(width: compact ? 26 : 28, height: compact ? 26 : 28)
+                .background(isPinned ? Cyber.ink : (isHovered ? Cyber.bg2 : Color.clear))
+                .overlay(
+                    Rectangle().stroke(
+                        isPinned ? Cyber.ink : (isHovered ? Cyber.lineStrong : Cyber.line),
+                        lineWidth: 1
+                    )
                 )
                 .contentShape(Rectangle())
         }
@@ -25,10 +30,19 @@ struct PinButton: View {
 
 struct ActionIcon: View {
     let systemName: String
+    var destructive: Bool = false
+    @State private var isHovered = false
 
     var body: some View {
         Image(systemName: systemName)
-            .frame(minWidth: 28, minHeight: 28)
+            .font(.system(size: 11.5, weight: .regular))
+            .foregroundStyle(destructive ? Cyber.danger : Cyber.ink)
+            .frame(width: 26, height: 26)
+            .background(isHovered ? Cyber.bg2 : Color.clear)
+            .overlay(
+                Rectangle().stroke(isHovered ? Cyber.lineStrong : Color.clear, lineWidth: 1)
+            )
             .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
     }
 }

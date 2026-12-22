@@ -38,7 +38,7 @@ enum ImageStore {
 /// Routes ⌘V with an image on the clipboard, and the text size keys, to whichever sticky is in front.
 @MainActor
 enum PasteRouter {
-    static var popoverNote: UUID?
+    static var activeNote: UUID?
     private static var monitor: Any?
 
     static func install() {
@@ -67,7 +67,7 @@ enum PasteRouter {
 
     private static func target() -> UUID? {
         if let w = NSApp.keyWindow as? NoteWindow { return w.noteID }
-        return popoverNote
+        return activeNote
     }
 
     /// Returns true if the clipboard held images (and they were added); false lets normal text paste run.
