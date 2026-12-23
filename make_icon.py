@@ -10,9 +10,9 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-PAPER = (255, 255, 255)
-INK = (26, 26, 26)
-EDGE = (205, 205, 205)  # keeps the white tile visible on light backgrounds
+PAPER = (247, 200, 90)
+INK = (74, 44, 0)
+EDGE = (213, 169, 72)  # keeps the white tile visible on light backgrounds
 
 CANVAS = 1024
 
