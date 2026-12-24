@@ -11,13 +11,15 @@ final class NoteWindow: NSWindow {
     private var dragOffset: NSPoint?
     var isDraggingNote: Bool { dragOffset != nil }
 
+    func beginDrag(with event: NSEvent) {
+        dragOffset = event.locationInWindow
+        makeKeyAndOrderFront(nil)
+        NSCursor.closedHand.push()
+    }
+
     override func sendEvent(_ event: NSEvent) {
-        let point = event.locationInWindow
-        let inHandle = (34..<64).contains(point.x) && point.y >= frame.height - 34
-        if event.type == .leftMouseDown && (inHandle || event.modifierFlags.contains(.command)) {
-            dragOffset = point
-            makeKeyAndOrderFront(nil)
-            NSCursor.closedHand.push()
+        if event.type == .leftMouseDown && event.modifierFlags.contains(.command) {
+            beginDrag(with: event)
             return
         }
         if let offset = dragOffset, event.type == .leftMouseDragged {

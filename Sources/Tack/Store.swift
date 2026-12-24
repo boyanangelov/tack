@@ -39,18 +39,53 @@ final class NoteStore: ObservableObject {
     }
 
     @discardableResult
-    func create(kind: NoteKind = .text, pinned: Bool = false) -> UUID {
+    func create(kind: NoteKind = .text, pinned: Bool = false, initialText: String = "", color: NoteColor? = nil) -> UUID {
         let colors = NoteColor.allCases
         let last = active.first?.color
         var note = Note()
         note.kind = kind
-        if kind == .checklist { note.blocks = [NoteBlock()] }
-        note.color = .yellow
-        if let last, let idx = colors.firstIndex(of: last) { note.color = colors[(idx + 1) % colors.count] }
+        let trimmed = initialText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == .checklist {
+            note.blocks = [NoteBlock(text: trimmed)]
+        } else if !trimmed.isEmpty {
+            note.blocks = [.paragraph(trimmed)]
+        }
+        if let color {
+            note.color = color
+        } else {
+            note.color = .yellow
+            if let last, let idx = colors.firstIndex(of: last) { note.color = colors[(idx + 1) % colors.count] }
+        }
         note.pinned = pinned
         notes.append(note)
         scheduleSave()
         return note.id
+    }
+
+    func toggleTodo(_ id: UUID, _ itemID: UUID) {
+        update(id) { n in
+            if let i = n.blocks.firstIndex(where: { $0.id == itemID }) { n.blocks[i].done.toggle() }
+        }
+    }
+
+    func convertBlockToTodo(_ id: UUID, _ blockID: UUID, text: String, done: Bool = false) {
+        update(id) { n in
+            if let i = n.blocks.firstIndex(where: { $0.id == blockID }) {
+                n.blocks[i].isText = nil
+                n.blocks[i].done = done
+                n.blocks[i].text = text
+            }
+        }
+    }
+
+    func convertTodoToParagraph(_ id: UUID, _ blockID: UUID) {
+        update(id) { n in
+            if let i = n.blocks.firstIndex(where: { $0.id == blockID }) {
+                n.blocks[i].isText = true
+                n.blocks[i].done = false
+                n.blocks[i].indentation = nil
+            }
+        }
     }
 
     func setArchived(_ id: UUID, _ archived: Bool) {

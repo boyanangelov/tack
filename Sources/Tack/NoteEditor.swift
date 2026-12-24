@@ -13,19 +13,27 @@ struct NoteEditor: View {
     @State private var hovered: UUID?
     @State private var copied = false
     @State private var dropTargeted = false
+    @State private var windowHovered = false
+    @State private var colorPopoverOpen = false
 
     private var textSize: CGFloat { CGFloat(store.note(id)?.textSize ?? Note.defaultFontSize) }
+    private var showWindowActions: Bool { !inWindow || windowHovered || colorPopoverOpen }
 
     var body: some View {
         if let note = store.note(id) {
             VStack(alignment: .leading, spacing: 0) {
-                // Top accent bar: thin muted color rule
-                Rectangle()
-                    .fill(note.color.accent)
-                    .frame(height: inWindow ? 2 : 3)
+                VStack(alignment: .leading, spacing: 0) {
+                    // Top accent bar: thin muted color rule
+                    Rectangle()
+                        .fill(note.color.accent)
+                        .frame(height: inWindow ? 2 : 3)
 
-                toolbar(note)
-                    .padding(.horizontal, inWindow ? 10 : 20)
+                    toolbar(note)
+                        .padding(.horizontal, inWindow ? 10 : 20)
+                }
+                .background {
+                    if inWindow { WindowDragRegion() }
+                }
 
                 Rectangle()
                     .fill(Cyber.line)
@@ -60,7 +68,15 @@ struct NoteEditor: View {
             )
             .onDrop(of: [.image, .fileURL], isTargeted: $dropTargeted) { PasteRouter.handleDrop($0, into: id) }
             .foregroundStyle(Cyber.ink)
-            .onAppear { if !inWindow { PasteRouter.activeNote = id } }
+            .onHover { windowHovered = $0 }
+            .onAppear {
+                if !inWindow { PasteRouter.activeNote = id }
+                autoFocusIfEmpty(note)
+            }
+            .onChange(of: id) { _, newID in
+                if !inWindow { PasteRouter.activeNote = newID }
+                if let nextNote = store.note(newID) { autoFocusIfEmpty(nextNote) }
+            }
             .onDisappear { if !inWindow, PasteRouter.activeNote == id { PasteRouter.activeNote = nil } }
             .onExitCommand { if !inWindow { onBack?() } }
         } else {
@@ -71,6 +87,12 @@ struct NoteEditor: View {
         }
     }
 
+    private func autoFocusIfEmpty(_ note: Note) {
+        guard note.title.isEmpty, note.blocks.count == 1, note.blocks[0].text.isEmpty,
+              let firstID = note.blocks.first?.id else { return }
+        DispatchQueue.main.async { focused = firstID }
+    }
+
     // MARK: Toolbar
 
     @ViewBuilder private func toolbar(_ note: Note) -> some View {
@@ -78,15 +100,16 @@ struct NoteEditor: View {
             if inWindow {
                 Spacer().frame(width: 22) // room for the native close button
                 HatchView(spacing: 4, lineWidth: 0.8)
-                    .frame(width: 24, height: 14)
+                    .frame(width: 22, height: 14)
                     .overlay(Rectangle().stroke(Cyber.line, lineWidth: 1))
+                    .allowsHitTesting(false)
                     .help("Drag note")
             } else if let onBack {
                 Button(action: onBack) {
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 11, weight: .regular))
-                        Text("Back")
+                        Text("Grid")
                             .font(Cyber.font(12.5))
                     }
                     .foregroundStyle(Cyber.ink)
@@ -96,7 +119,7 @@ struct NoteEditor: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Back to all stickies (Esc)")
+                .help("Back to grid (Esc)")
             }
 
             TextField("Untitled sticky", text: store.titleBinding(id))
@@ -106,67 +129,66 @@ struct NoteEditor: View {
                 .frame(minWidth: 40, maxWidth: .infinity)
                 .padding(.leading, inWindow ? 2 : 6)
 
-            Button { insert(NoteBlock(), after: focused) } label: {
-                ActionIcon(systemName: "checklist")
-            }
-            .buttonStyle(.plain)
-            .help("Add todo")
+            if showWindowActions {
+                Button { insert(NoteBlock(), after: focused) } label: {
+                    ActionIcon(systemName: "checklist")
+                }
+                .buttonStyle(.plain)
+                .help("Add todo")
 
-            Button {
-                MarkdownExport.copy(note)
-                copied = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
-            } label: {
-                ActionIcon(systemName: copied ? "checkmark" : "doc.on.doc")
-            }
-            .buttonStyle(.plain)
-            .help("Copy as Markdown (⌘⇧C)")
-            .keyboardShortcut("c", modifiers: [.command, .shift])
-            .accessibilityLabel("Copy as Markdown")
-
-            Menu {
-                Button("Paste Markdown") { store.pasteMarkdown(into: id) }
-                Divider()
-                Button("Bigger Text (⌘+)") { store.stepFontSize(id, 1) }
-                    .disabled(note.textSize >= Note.fontSizeRange.upperBound)
-                Button("Smaller Text (⌘−)") { store.stepFontSize(id, -1) }
-                    .disabled(note.textSize <= Note.fontSizeRange.lowerBound)
-                Button("Default Text Size (⌘0)") { store.stepFontSize(id, 0) }
-                    .disabled(note.textSize == Note.defaultFontSize)
-                Divider()
-                ForEach(NoteColor.allCases, id: \.self) { c in
-                    Button {
-                        store.update(id) { $0.color = c }
-                    } label: {
-                        HStack {
-                            Text(c.rawValue.capitalized)
-                            if note.color == c { Image(systemName: "checkmark") }
-                        }
+                if inWindow {
+                    ColorSwatchPopoverButton(selected: note.color, isPresented: $colorPopoverOpen) { color in
+                        store.update(id) { $0.color = color }
                     }
                 }
-            } label: {
-                ActionIcon(systemName: "ellipsis")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Note options")
 
-            Button {
-                store.update(id, touch: false) { $0.mode = $0.mode == .desktop ? .onTop : .desktop }
-            } label: {
-                Image(systemName: note.mode == .onTop ? "square.stack.3d.up.fill" : "square.stack.3d.up")
-                    .font(.system(size: 11.5, weight: .regular))
-                    .foregroundStyle(note.mode == .onTop ? Cyber.paper : Cyber.ink)
-                    .frame(width: 26, height: 26)
-                    .background(note.mode == .onTop ? Cyber.ink : Color.clear)
-                    .overlay(Rectangle().stroke(note.mode == .onTop ? Cyber.ink : Color.clear, lineWidth: 1))
-                    .contentShape(Rectangle())
+                Button {
+                    MarkdownExport.copy(note)
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+                } label: {
+                    ActionIcon(systemName: copied ? "checkmark" : "doc.on.doc")
+                }
+                .buttonStyle(.plain)
+                .help("Copy as Markdown (⌘⇧C)")
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .accessibilityLabel("Copy as Markdown")
+
+                Menu {
+                    Button("Paste Markdown") { store.pasteMarkdown(into: id) }
+                    Divider()
+                    Button("Bigger Text (⌘+)") { store.stepFontSize(id, 1) }
+                        .disabled(note.textSize >= Note.fontSizeRange.upperBound)
+                    Button("Smaller Text (⌘−)") { store.stepFontSize(id, -1) }
+                        .disabled(note.textSize <= Note.fontSizeRange.lowerBound)
+                    Button("Default Text Size (⌘0)") { store.stepFontSize(id, 0) }
+                        .disabled(note.textSize == Note.defaultFontSize)
+                } label: {
+                    ActionIcon(systemName: "ellipsis")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Note options")
             }
-            .buttonStyle(.plain)
-            .help("Always on top")
-            .accessibilityLabel("Always on top")
-            .accessibilityAddTraits(note.mode == .onTop ? .isSelected : [])
+
+            if (inWindow || note.pinned) && (showWindowActions || note.mode == .onTop) {
+                Button {
+                    store.update(id, touch: false) { $0.mode = $0.mode == .desktop ? .onTop : .desktop }
+                } label: {
+                    Image(systemName: note.mode == .onTop ? "square.stack.3d.up.fill" : "square.stack.3d.up")
+                        .font(.system(size: 11.5, weight: .regular))
+                        .foregroundStyle(note.mode == .onTop ? Cyber.paper : Cyber.ink)
+                        .frame(width: 26, height: 26)
+                        .background(note.mode == .onTop ? Cyber.ink : Color.clear)
+                        .overlay(Rectangle().stroke(note.mode == .onTop ? Cyber.ink : Color.clear, lineWidth: 1))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(note.mode == .onTop ? "Floating above all windows (click for normal)" : "Always on top")
+                .accessibilityLabel("Always on top")
+                .accessibilityAddTraits(note.mode == .onTop ? .isSelected : [])
+            }
 
             if !inWindow {
                 PinButton(isPinned: note.pinned, compact: true) {
@@ -174,64 +196,81 @@ struct NoteEditor: View {
                 }
             }
 
-            Button {
-                store.setArchived(id, !note.archived)
-                if !inWindow { onBack?() }
-            } label: {
-                ActionIcon(systemName: note.archived ? "tray.and.arrow.up" : "archivebox")
+            if showWindowActions {
+                Button {
+                    store.setArchived(id, !note.archived)
+                    if !inWindow { onBack?() }
+                } label: {
+                    ActionIcon(systemName: note.archived ? "tray.and.arrow.up" : "archivebox")
+                }
+                .buttonStyle(.plain)
+                .help(note.archived ? "Restore" : "Archive (keeps it in history)")
             }
-            .buttonStyle(.plain)
-            .help(note.archived ? "Restore" : "Archive (keeps it in history)")
         }
         .frame(height: inWindow ? 32 : 48)
+        .animation(.easeOut(duration: 0.12), value: showWindowActions)
     }
 
     // MARK: Note content
 
     private func content(_ note: Note) -> some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(note.blocks) { block in
-                        Group {
-                            if block.isTodo {
-                                todoRow(block)
-                            } else {
-                                blockField(block, prompt: "Write a note…")
+        GeometryReader { geo in
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(note.blocks) { block in
+                            Group {
+                                if block.isTodo {
+                                    todoRow(block)
+                                } else {
+                                    blockField(block, prompt: "Write a note… (type [] for a todo)")
+                                }
+                            }
+                            .id(block.id)
+                            .contextMenu {
+                                Button("Add Text Below") { insert(.paragraph(), after: block.id) }
+                                Button("Add Todo Below") { insert(NoteBlock(), after: block.id) }
+                                if block.isTodo {
+                                    Button("Convert to Text") { store.convertTodoToParagraph(id, block.id) }
+                                } else {
+                                    Button("Convert to Todo") { store.convertBlockToTodo(id, block.id, text: block.text) }
+                                }
+                                Divider()
+                                Button("Remove", role: .destructive) { removeBlock(block.id, focusPrevious: false) }
                             }
                         }
-                        .id(block.id)
-                        .contextMenu {
-                            Button("Add Text Below") { insert(.paragraph(), after: block.id) }
-                            Button("Add Todo Below") { insert(NoteBlock(), after: block.id) }
-                            Button("Remove", role: .destructive) { removeBlock(block.id, focusPrevious: false) }
+                        HStack(spacing: 14) {
+                            Button { insert(.paragraph(), after: focused) } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "text.alignleft").font(.system(size: 10.5))
+                                    Text("Add text").font(Cyber.font(12))
+                                }
+                            }
+                            Button { insert(NoteBlock(), after: focused) } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "plus").font(.system(size: 10.5))
+                                    Text("Add todo").font(Cyber.font(12))
+                                }
+                            }
                         }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Cyber.muted)
+                        .padding(.top, 8)
+
+                        // Clicking anywhere on the empty sticky canvas focuses the last block.
+                        Color.clear
+                            .frame(maxWidth: .infinity, minHeight: 24, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            .onTapGesture { focusLastBlock(note) }
                     }
-                    HStack(spacing: 14) {
-                        Button { insert(.paragraph(), after: focused) } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "text.alignleft").font(.system(size: 10.5))
-                                Text("Add text").font(Cyber.font(12))
-                            }
-                        }
-                        Button { insert(NoteBlock(), after: focused) } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "plus").font(.system(size: 10.5))
-                                Text("Add todo").font(Cyber.font(12))
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Cyber.muted)
-                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .topLeading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxHeight: .infinity)
-            .onChange(of: focused) { _, target in
-                if let target { scroll.scrollTo(target) }
+                .onChange(of: focused) { _, target in
+                    if let target { scroll.scrollTo(target) }
+                }
             }
         }
+        .frame(maxHeight: .infinity)
         .background {
             NoteEditingKeyMonitor { direction in
                 guard let target = focused,
@@ -266,8 +305,29 @@ struct NoteEditor: View {
         }
     }
 
+    private func focusLastBlock(_ note: Note) {
+        if let lastID = note.blocks.last?.id {
+            focused = lastID
+        } else {
+            insert(.paragraph(), after: nil)
+        }
+    }
+
     private func blockField(_ block: NoteBlock, prompt: String) -> some View {
-        TextField(prompt, text: store.blockTextBinding(id, block.id), axis: .vertical)
+        let binding = Binding<String>(
+            get: { store.note(id)?.blocks.first { $0.id == block.id }?.text ?? "" },
+            set: { newValue in
+                if !block.isTodo, let shortcut = parseTodoShortcut(newValue) {
+                    store.convertBlockToTodo(id, block.id, text: shortcut.rest, done: shortcut.done)
+                    DispatchQueue.main.async { focused = block.id }
+                    return
+                }
+                store.update(id) { n in
+                    if let i = n.blocks.firstIndex(where: { $0.id == block.id }) { n.blocks[i].text = newValue }
+                }
+            }
+        )
+        return TextField(prompt, text: binding, axis: .vertical)
             .textFieldStyle(.plain)
             .font(Cyber.font(textSize))
             .foregroundStyle(Cyber.ink)
@@ -275,11 +335,23 @@ struct NoteEditor: View {
             .focused($focused, equals: block.id)
     }
 
+    /// Detects markdown checkbox prefixes typed at the start of a paragraph block.
+    private func parseTodoShortcut(_ text: String) -> (done: Bool, rest: String)? {
+        let prefixes: [(String, Bool)] = [
+            ("- [ ] ", false), ("* [ ] ", false), ("[ ] ", false), ("[] ", false),
+            ("- [x] ", true),  ("- [X] ", true),  ("* [x] ", true), ("[x] ", true), ("[X] ", true)
+        ]
+        for (prefix, done) in prefixes where text.hasPrefix(prefix) {
+            return (done, String(text.dropFirst(prefix.count)))
+        }
+        return nil
+    }
+
     private func todoRow(_ item: NoteBlock) -> some View {
         let showsCompletedText = item.done && focused != item.id && !item.text.isEmpty
 
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Button { toggle(item.id) } label: {
+            Button { store.toggleTodo(id, item.id) } label: {
                 ZStack {
                     Rectangle()
                         .fill(item.done ? Cyber.ink : Color.clear)
@@ -309,7 +381,12 @@ struct NoteEditor: View {
                 }
                 .opacity(item.done ? 0.6 : 1)
                 .onKeyPress(.return) {
-                    insert(NoteBlock(), after: item.id)
+                    if item.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                        store.convertTodoToParagraph(id, item.id)
+                        DispatchQueue.main.async { focused = item.id }
+                    } else {
+                        insert(NoteBlock(), after: item.id)
+                    }
                     return .handled
                 }
 
@@ -342,6 +419,11 @@ struct NoteEditor: View {
 
     @ViewBuilder private func footer(_ note: Note) -> some View {
         HStack(spacing: 10) {
+            if !inWindow {
+                ColorSwatchRow(selected: note.color, size: 12) { color in
+                    store.update(id) { $0.color = color }
+                }
+            }
             if note.hasItems {
                 let total = note.nonEmptyItems.count
                 let done = note.nonEmptyItems.filter(\.done).count
@@ -358,7 +440,7 @@ struct NoteEditor: View {
                 }
                 .frame(width: 60, height: 3)
             } else if note.images.isEmpty {
-                Text("⌘V or drop to add images")
+                Text("⌘V or drop images")
                     .font(Cyber.mono(11))
                     .foregroundStyle(Cyber.muted)
             }
@@ -373,12 +455,6 @@ struct NoteEditor: View {
     }
 
     // MARK: Actions
-
-    private func toggle(_ itemID: UUID) {
-        store.update(id) { n in
-            if let i = n.blocks.firstIndex(where: { $0.id == itemID }) { n.blocks[i].done.toggle() }
-        }
-    }
 
     private func insert(_ block: NoteBlock, after blockID: UUID?) {
         store.update(id) { note in
@@ -486,5 +562,22 @@ struct ImageThumb: View {
             }
         }
         .onHover { hover = $0 }
+    }
+}
+
+/// Transparent NSView placed behind the pinned window's top bar so dragging any non-interactive
+/// header area moves the sticky smoothly across all displays.
+private struct WindowDragRegion: NSViewRepresentable {
+    func makeNSView(context: Context) -> DragView { DragView(frame: .zero) }
+    func updateNSView(_ nsView: DragView, context: Context) {}
+
+    final class DragView: NSView {
+        override func mouseDown(with event: NSEvent) {
+            if let noteWindow = window as? NoteWindow {
+                noteWindow.beginDrag(with: event)
+            } else {
+                super.mouseDown(with: event)
+            }
+        }
     }
 }

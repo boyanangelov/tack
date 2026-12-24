@@ -30,11 +30,11 @@ final class AppNavigation: ObservableObject {
     @Published var selected: UUID?
     @Published var focusSearchTrigger: Int = 0
 
-    func createNote(kind: NoteKind, pinned: Bool = false) {
-        let id = NoteStore.shared.create(kind: kind, pinned: pinned)
+    func createNote(kind: NoteKind, pinned: Bool = false, initialText: String = "", color: NoteColor? = nil, openInEditor: Bool = true) {
+        let id = NoteStore.shared.create(kind: kind, pinned: pinned, initialText: initialText, color: color)
         if pinned {
             PinManager.shared.focus(id)
-        } else {
+        } else if openInEditor {
             section = .stickies
             selected = id
         }
@@ -132,17 +132,38 @@ struct MenuContent: View {
             }
             .padding(.horizontal, 14)
 
-            // Creation actions
-            VStack(spacing: 6) {
+            // Consolidated primary creation split-button
+            HStack(spacing: 0) {
                 CyberButton(title: "New Sticky", systemImage: "plus", primary: true, fullWidth: true) {
-                    nav.createNote(kind: .text)
+                    nav.createNote(kind: .text, pinned: nav.section == .pinned)
                 }
-                CyberButton(title: "New Checklist", systemImage: "checklist", fullWidth: true) {
-                    nav.createNote(kind: .checklist)
+
+                Rectangle()
+                    .fill(Cyber.paper.opacity(0.25))
+                    .frame(width: 1)
+
+                Menu {
+                    Button("New Sticky (⌘N)") {
+                        nav.createNote(kind: .text)
+                    }
+                    Button("New Checklist (⇧⌘N)") {
+                        nav.createNote(kind: .checklist)
+                    }
+                    Button("New Pinned Sticky (⌥⌘N)") {
+                        nav.createNote(kind: .text, pinned: true)
+                    }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(Cyber.paper)
+                        .frame(width: 28, height: 31)
+                        .background(Cyber.ink)
+                        .contentShape(Rectangle())
                 }
-                CyberButton(title: "Pin to Desktop", systemImage: "pin", fullWidth: true) {
-                    nav.createNote(kind: .text, pinned: true)
-                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More sticky options")
             }
             .padding(.horizontal, 14)
             .padding(.top, 18)
@@ -178,8 +199,32 @@ struct MenuContent: View {
     @ViewBuilder
     private var mainPane: some View {
         if let selected = nav.selected, store.note(selected) != nil {
-            NoteEditor(id: selected, inWindow: false) {
-                nav.selected = nil
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    if geo.size.width >= 580 && filtered.count > 1 {
+                        NoteListRail(
+                            notes: filtered,
+                            selectedID: selected,
+                            onSelect: { note in
+                                if note.pinned && nav.section != .history {
+                                    PinManager.shared.focus(note.id)
+                                } else {
+                                    nav.selected = note.id
+                                }
+                            }
+                        )
+                        .frame(width: 210)
+
+                        Rectangle()
+                            .fill(Cyber.line)
+                            .frame(width: 1)
+                    }
+
+                    NoteEditor(id: selected, inWindow: false) {
+                        nav.selected = nil
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         } else {
             gridView
@@ -220,11 +265,6 @@ struct MenuContent: View {
                     .padding(.vertical, 2)
                     .overlay(Capsule().stroke(Cyber.line, lineWidth: 1))
                 Spacer()
-                if nav.section != .history {
-                    CyberButton(title: "New", systemImage: "square.and.pencil") {
-                        nav.createNote(kind: .text, pinned: nav.section == .pinned)
-                    }
-                }
             }
             .padding(.horizontal, 28)
             .padding(.top, 22)
@@ -233,6 +273,21 @@ struct MenuContent: View {
             Rectangle()
                 .fill(Cyber.line)
                 .frame(height: 1)
+
+            if query.isEmpty && nav.section != .history {
+                QuickAddBar(defaultPinned: nav.section == .pinned) { text, isChecklist, pinned, color in
+                    nav.createNote(
+                        kind: isChecklist ? .checklist : .text,
+                        pinned: pinned,
+                        initialText: text,
+                        color: color,
+                        openInEditor: false
+                    )
+                }
+                .padding(.horizontal, 28)
+                .padding(.top, 18)
+                .padding(.bottom, 4)
+            }
 
             if filtered.isEmpty {
                 emptyState
@@ -244,7 +299,12 @@ struct MenuContent: View {
                     ) {
                         ForEach(filtered) { note in
                             StickyCard(note: note, isArchive: nav.section == .history) {
-                                if note.pinned { PinManager.shared.focus(note.id) }
+                                if note.pinned && nav.section != .history {
+                                    PinManager.shared.focus(note.id)
+                                } else {
+                                    nav.selected = note.id
+                                }
+                            } onOpenInMainWindow: {
                                 nav.selected = note.id
                             } onDuplicate: { id in
                                 nav.section = .stickies
@@ -370,6 +430,199 @@ private struct SidebarNavRow: View {
     }
 }
 
+// MARK: - Inline Quick-Add Bar
+
+private struct QuickAddBar: View {
+    let defaultPinned: Bool
+    let onCreate: (String, Bool, Bool, NoteColor?) -> Void
+
+    @State private var text = ""
+    @State private var isChecklist = false
+    @State private var pinned = false
+    @State private var selectedColor: NoteColor? = nil
+    @State private var showColors = false
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: isChecklist ? "checklist" : "plus")
+                .font(.system(size: 11.5, weight: .regular))
+                .foregroundStyle(isFocused ? Cyber.ink : Cyber.muted)
+                .frame(width: 16)
+
+            TextField(
+                isChecklist ? "Add a quick to-do… (Return to create)" : "Take a quick note… (type [] for a to-do)",
+                text: $text
+            )
+            .textFieldStyle(.plain)
+            .font(Cyber.font(13))
+            .foregroundStyle(Cyber.ink)
+            .focused($isFocused)
+            .onChange(of: text) { _, value in
+                if !isChecklist {
+                    for prefix in ["- [ ] ", "[ ] ", "[] "] where value.hasPrefix(prefix) {
+                        isChecklist = true
+                        text = String(value.dropFirst(prefix.count))
+                        break
+                    }
+                }
+            }
+            .onSubmit(submit)
+
+            HStack(spacing: 4) {
+                Button { isChecklist.toggle() } label: {
+                    Image(systemName: "checklist")
+                        .font(.system(size: 11))
+                        .foregroundStyle(isChecklist ? Cyber.paper : Cyber.muted)
+                        .frame(width: 24, height: 24)
+                        .background(isChecklist ? Cyber.ink : Color.clear)
+                        .overlay(Rectangle().stroke(isChecklist ? Cyber.ink : Color.clear, lineWidth: 1))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Start as checklist")
+
+                Button { pinned.toggle() } label: {
+                    Image(systemName: pinned ? "pin.fill" : "pin")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(pinned ? Cyber.paper : Cyber.muted)
+                        .frame(width: 24, height: 24)
+                        .background(pinned ? Cyber.ink : Color.clear)
+                        .overlay(Rectangle().stroke(pinned ? Cyber.ink : Color.clear, lineWidth: 1))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(pinned ? "Will pin to desktop" : "Pin new sticky to desktop")
+
+                Button { showColors.toggle() } label: {
+                    Rectangle()
+                        .fill((selectedColor ?? .yellow).accent)
+                        .frame(width: 10, height: 10)
+                        .padding(2)
+                        .background((selectedColor ?? .yellow).color)
+                        .overlay(Rectangle().stroke(selectedColor != nil ? Cyber.ink : Cyber.line, lineWidth: 1))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Pick color")
+                .popover(isPresented: $showColors, arrowEdge: .bottom) {
+                    ColorSwatchRow(selected: selectedColor ?? .yellow, size: 15) { c in
+                        selectedColor = c
+                        showColors = false
+                    }
+                    .padding(10)
+                    .background(Cyber.paper)
+                }
+
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(action: submit) {
+                        Text("Add")
+                            .font(Cyber.font(12))
+                            .foregroundStyle(Cyber.paper)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Cyber.ink)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(selectedColor?.color ?? Cyber.bg2.opacity(0.6))
+        .overlay(Rectangle().stroke(isFocused ? Cyber.lineStrong : Cyber.line, lineWidth: 1))
+        .onAppear { pinned = defaultPinned }
+        .onChange(of: defaultPinned) { _, newValue in pinned = newValue }
+    }
+
+    private func submit() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onCreate(trimmed, isChecklist, pinned, selectedColor)
+        text = ""
+        isChecklist = false
+        selectedColor = nil
+        pinned = defaultPinned
+    }
+}
+
+// MARK: - Master-Detail Sticky Rail
+
+private struct NoteListRail: View {
+    let notes: [Note]
+    let selectedID: UUID
+    let onSelect: (Note) -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(notes) { note in
+                    NoteRailRow(note: note, isSelected: note.id == selectedID) {
+                        onSelect(note)
+                    }
+                    Rectangle()
+                        .fill(Cyber.line)
+                        .frame(height: 1)
+                }
+            }
+        }
+        .background(Cyber.paper)
+    }
+}
+
+private struct NoteRailRow: View {
+    let note: Note
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 0) {
+                Rectangle()
+                    .fill(note.color.accent)
+                    .frame(width: isSelected ? 4 : 2)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(note.displayTitle)
+                            .font(Cyber.font(13))
+                            .foregroundStyle(Cyber.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if note.pinned {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 9))
+                                .foregroundStyle(Cyber.muted)
+                        }
+                    }
+
+                    let items = note.nonEmptyItems
+                    if !items.isEmpty {
+                        let done = items.filter(\.done).count
+                        Text("\(done)/\(items.count) done")
+                            .font(Cyber.mono(10.5))
+                            .foregroundStyle(done == items.count ? Cyber.green : Cyber.muted)
+                    } else if note.hasBody {
+                        Text(note.body.trimmingCharacters(in: .whitespacesAndNewlines))
+                            .font(Cyber.font(11.5))
+                            .foregroundStyle(Cyber.muted)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isSelected ? note.color.color : (hovered ? Cyber.bg2 : Cyber.paper))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+
 // MARK: - Sticky Card
 
 private struct StickyCard: View {
@@ -377,6 +630,7 @@ private struct StickyCard: View {
     let note: Note
     let isArchive: Bool
     let onOpen: () -> Void
+    let onOpenInMainWindow: () -> Void
     let onDuplicate: (UUID) -> Void
     @State private var hovered = false
 
@@ -415,11 +669,19 @@ private struct StickyCard: View {
                             .font(Cyber.mono(11))
                             .foregroundStyle(Cyber.green)
                     } else {
-                        ForEach(open.prefix(note.hasBody ? 1 : 2)) { item in
-                            HStack(spacing: 5) {
-                                Rectangle()
-                                    .stroke(Cyber.lineStrong, lineWidth: 1)
-                                    .frame(width: 8, height: 8)
+                        ForEach(open.prefix(note.hasBody ? 2 : 3)) { item in
+                            HStack(spacing: 6) {
+                                Button {
+                                    store.toggleTodo(note.id, item.id)
+                                } label: {
+                                    Rectangle()
+                                        .stroke(Cyber.lineStrong, lineWidth: 1.1)
+                                        .frame(width: 10, height: 10)
+                                        .padding(2)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help("Mark done")
                                 Text(item.text)
                                     .font(Cyber.font(12))
                                     .foregroundStyle(Cyber.muted)
@@ -435,7 +697,7 @@ private struct StickyCard: View {
                     if !items.isEmpty {
                         Text("\(items.count - open.count)/\(items.count)")
                             .font(Cyber.mono(11))
-                            .foregroundStyle(Cyber.muted)
+                            .foregroundStyle(open.isEmpty ? Cyber.green : Cyber.muted)
                     }
                     if !note.images.isEmpty {
                         HStack(spacing: 3) {
@@ -447,41 +709,64 @@ private struct StickyCard: View {
                     Spacer(minLength: 0)
                     HStack(spacing: 4) {
                         if isArchive {
-                            Button { store.setArchived(note.id, false) } label: {
-                                ActionIcon(systemName: "tray.and.arrow.up")
+                            if hovered {
+                                Button { store.setArchived(note.id, false) } label: {
+                                    ActionIcon(systemName: "tray.and.arrow.up")
+                                }
+                                .buttonStyle(.plain)
+                                .help("Restore")
+                                Button { store.delete(note.id) } label: {
+                                    ActionIcon(systemName: "trash", destructive: true)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Delete forever")
                             }
-                            .buttonStyle(.plain)
-                            .help("Restore")
-                            Button { store.delete(note.id) } label: {
-                                ActionIcon(systemName: "trash", destructive: true)
-                            }
-                            .buttonStyle(.plain)
-                            .help("Delete forever")
                         } else {
-                            PinButton(isPinned: note.pinned, compact: true) {
-                                store.update(note.id, touch: false) { $0.pinned.toggle() }
+                            if note.pinned || hovered {
+                                PinButton(isPinned: note.pinned, compact: true) {
+                                    store.update(note.id, touch: false) { $0.pinned.toggle() }
+                                }
                             }
-                            Button { store.setArchived(note.id, true) } label: {
-                                ActionIcon(systemName: "archivebox")
+                            if hovered {
+                                Button { store.setArchived(note.id, true) } label: {
+                                    ActionIcon(systemName: "archivebox")
+                                }
+                                .buttonStyle(.plain)
+                                .help("Archive")
                             }
-                            .buttonStyle(.plain)
-                            .help("Archive")
                         }
                     }
                 }
             }
             .padding(12)
         }
-        .frame(maxWidth: .infinity, minHeight: 136, maxHeight: 136, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 144, maxHeight: 144, alignment: .topLeading)
         .background(note.color.color)
         .overlay(
             Rectangle().stroke(hovered ? Cyber.lineStrong : Cyber.line, lineWidth: 1)
         )
         .contentShape(Rectangle())
-        .help(note.updatedAt.formatted(.relative(presentation: .named)))
+        .help(note.pinned && !isArchive ? "Click to focus pinned sticky" : note.updatedAt.formatted(.relative(presentation: .named)))
         .onHover { hovered = $0 }
         .onTapGesture(perform: onOpen)
         .contextMenu {
+            if note.pinned && !isArchive {
+                Button("Focus Pinned Window") { PinManager.shared.focus(note.id) }
+                Button("Edit in Main Window") { onOpenInMainWindow() }
+                Divider()
+            }
+            Menu("Color") {
+                ForEach(NoteColor.allCases, id: \.self) { c in
+                    Button {
+                        store.update(note.id) { $0.color = c }
+                    } label: {
+                        HStack {
+                            Text(c.rawValue.capitalized)
+                            if note.color == c { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+            }
             Button("Copy as Markdown") { MarkdownExport.copy(note) }
             Button("Paste Markdown") { store.pasteMarkdown(into: note.id) }
             if !isArchive {
