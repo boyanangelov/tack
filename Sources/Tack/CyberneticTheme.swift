@@ -62,6 +62,13 @@ enum Cyber {
         return .system(size: size, weight: .regular)
     }
 
+    static func nsFont(_ size: CGFloat) -> NSFont {
+        if hasBerlinType, let f = NSFont(name: "BerlinType-Regular", size: size) {
+            return f
+        }
+        return .systemFont(ofSize: size, weight: .regular)
+    }
+
     static func mono(_ size: CGFloat) -> Font {
         if hasSourceCodePro {
             return .custom("SourceCodePro-Regular", size: size)

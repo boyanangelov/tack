@@ -1,23 +1,65 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// The sticky itself — plain text or a checklist, plus pasted images.
+/// Shared drag state so block/task drags work synchronously within a note and across pinned windows.
+@MainActor
+final class BlockDragSession: ObservableObject {
+    static let shared = BlockDragSession()
+    @Published var dragging: (noteID: UUID, blockID: UUID)?
+    private var endMonitor: Any?
+
+    func begin(noteID: UUID, blockID: UUID) {
+        dragging = (noteID, blockID)
+        installEndMonitor()
+    }
+
+    func end() {
+        dragging = nil
+        if let endMonitor {
+            NSEvent.removeMonitor(endMonitor)
+            self.endMonitor = nil
+        }
+    }
+
+    private func installEndMonitor() {
+        if let endMonitor { NSEvent.removeMonitor(endMonitor) }
+        // During an AppKit drag session, normal mouse-moved / mouse-down events pause until the drag ends.
+        endMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                self?.end()
+            }
+            return event
+        }
+    }
+}
+
+/// The sticky itself — plain text or a checklist, plus pasted images, text highlights, and draggable tasks.
 /// Used both in pinned desktop windows and in the main Tack window.
 struct NoteEditor: View {
     @EnvironmentObject var store: NoteStore
+    @ObservedObject private var dragSession = BlockDragSession.shared
     let id: UUID
     var inWindow: Bool
     var onBack: (() -> Void)? = nil
 
-    @FocusState private var focused: UUID?
+    @State private var focused: UUID?
+    @State private var lastFocused: UUID?
     @State private var hovered: UUID?
     @State private var copied = false
     @State private var dropTargeted = false
     @State private var windowHovered = false
     @State private var colorPopoverOpen = false
+    @State private var highlightPopoverOpen = false
+    @State private var activeHighlightColor: NoteColor = .yellow
+    @State private var selectionBlockID: UUID?
+    @State private var selectionRange = NSRange(location: 0, length: 0)
+    @State private var dropTarget: BlockDropTarget?
+    @State private var rowHeights: [UUID: CGFloat] = [:]
 
     private var textSize: CGFloat { CGFloat(store.note(id)?.textSize ?? Note.defaultFontSize) }
-    private var showWindowActions: Bool { !inWindow || windowHovered || colorPopoverOpen }
+    private var showWindowActions: Bool { !inWindow || windowHovered || colorPopoverOpen || highlightPopoverOpen }
+    private var hasTextSelection: Bool { selectionBlockID != nil && selectionRange.length > 0 }
 
     var body: some View {
         if let note = store.note(id) {
@@ -50,6 +92,17 @@ struct NoteEditor: View {
                         .padding(.bottom, 8)
                 }
 
+                if hasTextSelection {
+                    Rectangle()
+                        .fill(Cyber.line)
+                        .frame(height: 1)
+
+                    selectionHighlightBar
+                        .padding(.horizontal, inWindow ? 12 : 24)
+                        .padding(.vertical, 6)
+                        .transition(.opacity)
+                }
+
                 Rectangle()
                     .fill(Cyber.line)
                     .frame(height: 1)
@@ -75,10 +128,14 @@ struct NoteEditor: View {
             }
             .onChange(of: id) { _, newID in
                 if !inWindow { PasteRouter.activeNote = newID }
+                selectionBlockID = nil
+                selectionRange = NSRange(location: 0, length: 0)
+                dropTarget = nil
                 if let nextNote = store.note(newID) { autoFocusIfEmpty(nextNote) }
             }
             .onDisappear { if !inWindow, PasteRouter.activeNote == id { PasteRouter.activeNote = nil } }
             .onExitCommand { if !inWindow { onBack?() } }
+            .animation(.easeOut(duration: 0.12), value: hasTextSelection)
         } else {
             Text("This sticky was deleted.")
                 .font(Cyber.font(14))
@@ -135,6 +192,13 @@ struct NoteEditor: View {
                 }
                 .buttonStyle(.plain)
                 .help("Add todo")
+
+                HighlightPopoverButton(
+                    activeColor: activeHighlightColor,
+                    isPresented: $highlightPopoverOpen
+                ) { color in
+                    applyHighlightToActiveTarget(color)
+                }
 
                 if inWindow {
                     ColorSwatchPopoverButton(selected: note.color, isPresented: $colorPopoverOpen) { color in
@@ -211,6 +275,26 @@ struct NoteEditor: View {
         .animation(.easeOut(duration: 0.12), value: showWindowActions)
     }
 
+    // MARK: Selection Highlight Bar
+
+    private var selectionHighlightBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "highlighter")
+                .font(.system(size: 10.5))
+                .foregroundStyle(Cyber.muted)
+
+            HighlightSwatchRow(active: activeHighlightColor, size: 13) { color in
+                applyHighlightToActiveTarget(color)
+            }
+
+            Spacer(minLength: 4)
+
+            Text("⌘⇧H")
+                .font(Cyber.mono(10))
+                .foregroundStyle(Cyber.muted)
+        }
+    }
+
     // MARK: Note content
 
     private func content(_ note: Note) -> some View {
@@ -219,49 +303,110 @@ struct NoteEditor: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(note.blocks) { block in
-                            Group {
-                                if block.isTodo {
-                                    todoRow(block)
-                                } else {
-                                    blockField(block, prompt: "Write a note… (type [] for a todo)")
+                            blockRow(block)
+                                .id(block.id)
+                                .opacity(isDragging(block.id) ? 0.35 : 1)
+                                .overlay(alignment: .top) {
+                                    if dropTarget == BlockDropTarget(blockID: block.id, after: false) {
+                                        DropInsertionLine()
+                                            .padding(.leading, block.isTodo ? CGFloat(block.depth) * 14 : 0)
+                                            .offset(y: -4)
+                                    }
                                 }
-                            }
-                            .id(block.id)
-                            .contextMenu {
-                                Button("Add Text Below") { insert(.paragraph(), after: block.id) }
-                                Button("Add Todo Below") { insert(NoteBlock(), after: block.id) }
-                                if block.isTodo {
-                                    Button("Convert to Text") { store.convertTodoToParagraph(id, block.id) }
-                                } else {
-                                    Button("Convert to Todo") { store.convertBlockToTodo(id, block.id, text: block.text) }
+                                .overlay(alignment: .bottom) {
+                                    if dropTarget == BlockDropTarget(blockID: block.id, after: true) {
+                                        DropInsertionLine()
+                                            .padding(.leading, block.isTodo ? CGFloat(block.depth) * 14 : 0)
+                                            .offset(y: 4)
+                                    }
                                 }
-                                Divider()
-                                Button("Remove", role: .destructive) { removeBlock(block.id, focusPrevious: false) }
-                            }
+                                .background(
+                                    GeometryReader { rowGeo in
+                                        Color.clear
+                                            .onAppear { rowHeights[block.id] = rowGeo.size.height }
+                                            .onChange(of: rowGeo.size.height) { _, h in rowHeights[block.id] = h }
+                                    }
+                                )
+                                .onDrop(
+                                    of: [.plainText],
+                                    delegate: BlockDropDelegate(
+                                        noteID: id,
+                                        targetBlockID: block.id,
+                                        rowHeight: { rowHeights[block.id] ?? 24 },
+                                        dropTarget: $dropTarget,
+                                        store: store
+                                    )
+                                )
+                                .contextMenu {
+                                    Button("Add Text Below") { insert(.paragraph(), after: block.id) }
+                                    Button("Add Todo Below") { insert(NoteBlock(), after: block.id) }
+                                    if block.isTodo {
+                                        Button("Convert to Text") { store.convertTodoToParagraph(id, block.id) }
+                                    } else {
+                                        Button("Convert to Todo") { store.convertBlockToTodo(id, block.id, text: block.text) }
+                                    }
+                                    Divider()
+                                    Menu("Highlight Line") {
+                                        ForEach(NoteColor.allCases, id: \.self) { color in
+                                            Button(color.rawValue.capitalized) {
+                                                let len = (block.text as NSString).length
+                                                guard len > 0 else { return }
+                                                activeHighlightColor = color
+                                                store.applyHighlight(id, block.id, color: color, in: NSRange(location: 0, length: len))
+                                            }
+                                        }
+                                        Divider()
+                                        Button("Remove Highlight") {
+                                            let len = (block.text as NSString).length
+                                            guard len > 0 else { return }
+                                            store.applyHighlight(id, block.id, color: nil, in: NSRange(location: 0, length: len))
+                                        }
+                                    }
+                                    Button("Move Up (⌃⌘↑)") { store.shiftBlock(id, block.id, by: -1) }
+                                    Button("Move Down (⌃⌘↓)") { store.shiftBlock(id, block.id, by: 1) }
+                                    Divider()
+                                    Button("Remove", role: .destructive) { removeBlock(block.id, focusPrevious: false) }
+                                }
                         }
-                        HStack(spacing: 14) {
-                            Button { insert(.paragraph(), after: focused) } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "text.alignleft").font(.system(size: 10.5))
-                                    Text("Add text").font(Cyber.font(12))
-                                }
-                            }
-                            Button { insert(NoteBlock(), after: focused) } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "plus").font(.system(size: 10.5))
-                                    Text("Add todo").font(Cyber.font(12))
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Cyber.muted)
-                        .padding(.top, 8)
 
-                        // Clicking anywhere on the empty sticky canvas focuses the last block.
-                        Color.clear
-                            .frame(maxWidth: .infinity, minHeight: 24, maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                            .onTapGesture { focusLastBlock(note) }
+                        VStack(alignment: .leading, spacing: 0) {
+                            if dropTarget == BlockDropTarget(blockID: nil, after: true) {
+                                DropInsertionLine()
+                                    .padding(.bottom, 4)
+                            }
+
+                            HStack(spacing: 14) {
+                                Button { insert(.paragraph(), after: focused) } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "text.alignleft").font(.system(size: 10.5))
+                                        Text("Add text").font(Cyber.font(12))
+                                    }
+                                }
+                                Button { insert(NoteBlock(), after: focused) } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "plus").font(.system(size: 10.5))
+                                        Text("Add todo").font(Cyber.font(12))
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Cyber.muted)
+                            .padding(.top, 8)
+
+                            // Clicking anywhere on the empty sticky canvas focuses the last block.
+                            Color.clear
+                                .frame(maxWidth: .infinity, minHeight: 24, maxHeight: .infinity)
+                                .contentShape(Rectangle())
+                                .onTapGesture { focusLastBlock(note) }
+                        }
+                        .onDrop(
+                            of: [.plainText],
+                            delegate: BlockEndDropDelegate(
+                                noteID: id,
+                                dropTarget: $dropTarget,
+                                store: store
+                            )
+                        )
                     }
                     .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .topLeading)
                 }
@@ -272,37 +417,66 @@ struct NoteEditor: View {
         }
         .frame(maxHeight: .infinity)
         .background {
-            NoteEditingKeyMonitor { direction in
-                guard let target = focused,
-                      store.note(id)?.blocks.first(where: { $0.id == target })?.isTodo == true else { return false }
-                store.indentItem(id, target, by: direction)
-                return true
-            } deleteLine: { editor in
-                guard let target = focused, let blocks = store.note(id)?.blocks,
-                      let block = blocks.first(where: { $0.id == target }),
-                      block.text == editor.string else { return false }
-                let selection = editor.selectedRange()
-                guard selection.length == 0 else { return false }
-                let text = editor.string as NSString
-                let line = text.lineRange(for: selection)
-                guard selection.location == line.location else { return false }
+            NoteEditingKeyMonitor(
+                indent: { direction in
+                    guard let target = focused,
+                          store.note(id)?.blocks.first(where: { $0.id == target })?.isTodo == true else { return false }
+                    store.indentItem(id, target, by: direction)
+                    return true
+                },
+                deleteLine: { editor in
+                    guard let target = focused, let blocks = store.note(id)?.blocks,
+                          let block = blocks.first(where: { $0.id == target }),
+                          block.text == editor.string else { return false }
+                    let selection = editor.selectedRange()
+                    guard selection.length == 0 else { return false }
+                    let text = editor.string as NSString
+                    let line = text.lineRange(for: selection)
+                    guard selection.location == line.location else { return false }
 
-                if line.length == text.length {
-                    guard blocks.count > 1 || block.isTodo || !block.text.isEmpty else { return false }
-                    removeBlock(target, focusPrevious: true)
-                } else {
-                    var removal = line
-                    if NSMaxRange(line) == text.length, line.location > 0 {
-                        var contentsEnd = 0
-                        text.getLineStart(nil, end: nil, contentsEnd: &contentsEnd,
-                                          for: NSRange(location: line.location - 1, length: 0))
-                        removal = NSRange(location: contentsEnd, length: text.length - contentsEnd)
+                    if line.length == text.length {
+                        guard blocks.count > 1 || block.isTodo || !block.text.isEmpty else { return false }
+                        removeBlock(target, focusPrevious: true)
+                    } else {
+                        var removal = line
+                        if NSMaxRange(line) == text.length, line.location > 0 {
+                            var contentsEnd = 0
+                            text.getLineStart(nil, end: nil, contentsEnd: &contentsEnd,
+                                              for: NSRange(location: line.location - 1, length: 0))
+                            removal = NSRange(location: contentsEnd, length: text.length - contentsEnd)
+                        }
+                        editor.insertText("", replacementRange: removal)
                     }
-                    editor.insertText("", replacementRange: removal)
+                    return true
+                },
+                toggleHighlight: {
+                    toggleHighlightShortcut()
+                },
+                shiftBlock: { direction in
+                    guard let target = focused else { return false }
+                    store.shiftBlock(id, target, by: direction)
+                    return true
                 }
-                return true
-            }
+            )
         }
+    }
+
+    @ViewBuilder
+    private func blockRow(_ block: NoteBlock) -> some View {
+        if block.isTodo {
+            todoRow(block)
+        } else {
+            paragraphRow(block)
+        }
+    }
+
+    private func paragraphRow(_ block: NoteBlock) -> some View {
+        HStack(alignment: .top, spacing: 4) {
+            dragHandle(for: block, alwaysSubtle: false)
+                .padding(.top, 2)
+            blockField(block, prompt: "Write a note… (type [] for a todo)", onReturn: nil)
+        }
+        .onHover { hovered = $0 ? block.id : (hovered == block.id ? nil : hovered) }
     }
 
     private func focusLastBlock(_ note: Note) {
@@ -313,26 +487,52 @@ struct NoteEditor: View {
         }
     }
 
-    private func blockField(_ block: NoteBlock, prompt: String) -> some View {
-        let binding = Binding<String>(
-            get: { store.note(id)?.blocks.first { $0.id == block.id }?.text ?? "" },
-            set: { newValue in
-                if !block.isTodo, let shortcut = parseTodoShortcut(newValue) {
+    private func blockField(_ block: NoteBlock, prompt: String, onReturn: (() -> Void)?) -> some View {
+        HighlightedBlockEditor(
+            blockID: block.id,
+            text: block.text,
+            highlights: block.activeHighlights,
+            prompt: prompt,
+            fontSize: textSize,
+            isTodo: block.isTodo,
+            isCompleted: block.isTodo && block.done,
+            isFocused: focused == block.id,
+            onChange: { newText, newHighlights in
+                if !block.isTodo, let shortcut = parseTodoShortcut(newText) {
                     store.convertBlockToTodo(id, block.id, text: shortcut.rest, done: shortcut.done)
                     DispatchQueue.main.async { focused = block.id }
                     return
                 }
-                store.update(id) { n in
-                    if let i = n.blocks.firstIndex(where: { $0.id == block.id }) { n.blocks[i].text = newValue }
+                store.updateBlockContent(id, block.id, text: newText, highlights: newHighlights)
+            },
+            onFocusChange: { isNowFocused in
+                if isNowFocused {
+                    focused = block.id
+                    lastFocused = block.id
+                } else if focused == block.id {
+                    focused = nil
+                    if !highlightPopoverOpen, selectionBlockID == block.id {
+                        selectionBlockID = nil
+                        selectionRange = NSRange(location: 0, length: 0)
+                    }
                 }
-            }
+            },
+            onSelectionChange: { range in
+                if range.length > 0 {
+                    selectionBlockID = block.id
+                    selectionRange = range
+                } else if selectionBlockID == block.id {
+                    selectionBlockID = nil
+                    selectionRange = NSRange(location: 0, length: 0)
+                }
+            },
+            onApplyHighlight: { color, range in
+                if let color { activeHighlightColor = color }
+                store.applyHighlight(id, block.id, color: color, in: range)
+            },
+            onReturn: onReturn
         )
-        return TextField(prompt, text: binding, axis: .vertical)
-            .textFieldStyle(.plain)
-            .font(Cyber.font(textSize))
-            .foregroundStyle(Cyber.ink)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .focused($focused, equals: block.id)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Detects markdown checkbox prefixes typed at the start of a paragraph block.
@@ -348,9 +548,10 @@ struct NoteEditor: View {
     }
 
     private func todoRow(_ item: NoteBlock) -> some View {
-        let showsCompletedText = item.done && focused != item.id && !item.text.isEmpty
+        HStack(alignment: .top, spacing: 6) {
+            dragHandle(for: item, alwaysSubtle: true)
+                .padding(.top, 2)
 
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Button { store.toggleTodo(id, item.id) } label: {
                 ZStack {
                     Rectangle()
@@ -363,32 +564,20 @@ struct NoteEditor: View {
                             .foregroundStyle(Cyber.paper)
                     }
                 }
+                .padding(.top, 2)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            blockField(item, prompt: "To do…")
-                .foregroundStyle(showsCompletedText ? Color.clear : Cyber.ink)
-                .overlay(alignment: .topLeading) {
-                    if showsCompletedText {
-                        Text(item.text)
-                            .font(Cyber.font(textSize))
-                            .foregroundStyle(Cyber.muted)
-                            .strikethrough()
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
+            blockField(item, prompt: "To do…") {
+                if item.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                    store.convertTodoToParagraph(id, item.id)
+                    DispatchQueue.main.async { focused = item.id }
+                } else {
+                    insert(NoteBlock(), after: item.id)
                 }
-                .opacity(item.done ? 0.6 : 1)
-                .onKeyPress(.return) {
-                    if item.text.trimmingCharacters(in: .whitespaces).isEmpty {
-                        store.convertTodoToParagraph(id, item.id)
-                        DispatchQueue.main.async { focused = item.id }
-                    } else {
-                        insert(NoteBlock(), after: item.id)
-                    }
-                    return .handled
-                }
+            }
+            .opacity(item.done ? 0.65 : 1)
 
             if hovered == item.id {
                 Button { removeBlock(item.id, focusPrevious: false) } label: {
@@ -402,6 +591,77 @@ struct NoteEditor: View {
         }
         .padding(.leading, CGFloat(item.depth) * 14)
         .onHover { hovered = $0 ? item.id : (hovered == item.id ? nil : hovered) }
+    }
+
+    private func dragHandle(for block: NoteBlock, alwaysSubtle: Bool) -> some View {
+        let isVisible = hovered == block.id || isDragging(block.id)
+        return DragGripView(opacity: isVisible ? 0.85 : (alwaysSubtle ? 0.25 : 0.0))
+            .help("Drag to move")
+            .onDrag {
+                dragSession.begin(noteID: id, blockID: block.id)
+                return NSItemProvider(object: "tack-block:\(id.uuidString):\(block.id.uuidString)" as NSString)
+            } preview: {
+                HStack(spacing: 6) {
+                    if block.isTodo {
+                        Rectangle()
+                            .stroke(Cyber.lineStrong, lineWidth: 1.1)
+                            .frame(width: 10, height: 10)
+                    }
+                    Text(block.text.isEmpty ? (block.isTodo ? "To do" : "Text") : block.text)
+                        .font(Cyber.font(12.5))
+                        .foregroundStyle(Cyber.ink)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(store.note(id)?.color.color ?? Cyber.paper)
+                .overlay(Rectangle().stroke(Cyber.ink, lineWidth: 1))
+            }
+    }
+
+    private func isDragging(_ blockID: UUID) -> Bool {
+        dragSession.dragging?.noteID == id && dragSession.dragging?.blockID == blockID
+    }
+
+    // MARK: Highlight Actions
+
+    private func applyHighlightToActiveTarget(_ color: NoteColor?) {
+        if let color { activeHighlightColor = color }
+
+        if let blockID = selectionBlockID, selectionRange.length > 0 {
+            store.applyHighlight(id, blockID, color: color, in: selectionRange)
+            return
+        }
+        guard let blockID = focused ?? lastFocused,
+              let block = store.note(id)?.blocks.first(where: { $0.id == blockID }) else { return }
+        let len = (block.text as NSString).length
+        guard len > 0 else { return }
+        store.applyHighlight(id, blockID, color: color, in: NSRange(location: 0, length: len))
+    }
+
+    private func toggleHighlightShortcut() -> Bool {
+        let targetBlockID: UUID
+        let range: NSRange
+
+        if let blockID = selectionBlockID, selectionRange.length > 0 {
+            targetBlockID = blockID
+            range = selectionRange
+        } else if let blockID = focused,
+                  let block = store.note(id)?.blocks.first(where: { $0.id == blockID }) {
+            let len = (block.text as NSString).length
+            guard len > 0 else { return false }
+            targetBlockID = blockID
+            range = NSRange(location: 0, length: len)
+        } else {
+            return false
+        }
+
+        guard let block = store.note(id)?.blocks.first(where: { $0.id == targetBlockID }) else { return false }
+        let alreadyCovered = block.activeHighlights.contains {
+            $0.color == activeHighlightColor && $0.start <= range.location && ($0.start + $0.length) >= NSMaxRange(range)
+        }
+        store.applyHighlight(id, targetBlockID, color: alreadyCovered ? nil : activeHighlightColor, in: range)
+        return true
     }
 
     // MARK: Images
@@ -485,21 +745,185 @@ struct NoteEditor: View {
     }
 }
 
+// MARK: - Drag & Drop Support
+
+private struct BlockDropTarget: Equatable {
+    let blockID: UUID?  // nil = append at end
+    let after: Bool
+}
+
+private struct DragGripView: View {
+    let opacity: Double
+    @State private var pushedCursor = false
+
+    var body: some View {
+        VStack(spacing: 2.5) {
+            ForEach(0..<3, id: \.self) { _ in
+                HStack(spacing: 2.5) {
+                    Rectangle().fill(Cyber.ink).frame(width: 2, height: 2)
+                    Rectangle().fill(Cyber.ink).frame(width: 2, height: 2)
+                }
+            }
+        }
+        .opacity(opacity)
+        .frame(width: 14, height: 18)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside && !pushedCursor {
+                NSCursor.openHand.push()
+                pushedCursor = true
+            } else if !inside && pushedCursor {
+                NSCursor.pop()
+                pushedCursor = false
+            }
+        }
+        .onDisappear {
+            if pushedCursor {
+                NSCursor.pop()
+                pushedCursor = false
+            }
+        }
+    }
+}
+
+private struct DropInsertionLine: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            Rectangle()
+                .fill(Cyber.ink)
+                .frame(width: 5, height: 5)
+            Rectangle()
+                .fill(Cyber.ink)
+                .frame(height: 1.5)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct BlockDropDelegate: DropDelegate {
+    let noteID: UUID
+    let targetBlockID: UUID
+    let rowHeight: () -> CGFloat
+    @Binding var dropTarget: BlockDropTarget?
+    let store: NoteStore
+
+    func validateDrop(info: DropInfo) -> Bool {
+        BlockDragSession.shared.dragging != nil
+    }
+
+    func dropEntered(info: DropInfo) {
+        updateTarget(for: info)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        updateTarget(for: info)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if dropTarget?.blockID == targetBlockID {
+            dropTarget = nil
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer {
+            dropTarget = nil
+            BlockDragSession.shared.end()
+        }
+        guard let dragged = BlockDragSession.shared.dragging else { return false }
+        let after = info.location.y > rowHeight() * 0.5
+        store.moveBlock(
+            from: dragged.noteID,
+            blockID: dragged.blockID,
+            to: noteID,
+            relativeTo: targetBlockID,
+            after: after
+        )
+        return true
+    }
+
+    private func updateTarget(for info: DropInfo) {
+        guard let dragged = BlockDragSession.shared.dragging else {
+            dropTarget = nil
+            return
+        }
+        if dragged.noteID == noteID && dragged.blockID == targetBlockID {
+            dropTarget = nil
+            return
+        }
+        let after = info.location.y > rowHeight() * 0.5
+        dropTarget = BlockDropTarget(blockID: targetBlockID, after: after)
+    }
+}
+
+private struct BlockEndDropDelegate: DropDelegate {
+    let noteID: UUID
+    @Binding var dropTarget: BlockDropTarget?
+    let store: NoteStore
+
+    func validateDrop(info: DropInfo) -> Bool {
+        BlockDragSession.shared.dragging != nil
+    }
+
+    func dropEntered(info: DropInfo) {
+        if BlockDragSession.shared.dragging != nil {
+            dropTarget = BlockDropTarget(blockID: nil, after: true)
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        if BlockDragSession.shared.dragging != nil {
+            dropTarget = BlockDropTarget(blockID: nil, after: true)
+            return DropProposal(operation: .move)
+        }
+        return DropProposal(operation: .cancel)
+    }
+
+    func dropExited(info: DropInfo) {
+        if dropTarget?.blockID == nil {
+            dropTarget = nil
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer {
+            dropTarget = nil
+            BlockDragSession.shared.end()
+        }
+        guard let dragged = BlockDragSession.shared.dragging else { return false }
+        store.moveBlock(
+            from: dragged.noteID,
+            blockID: dragged.blockID,
+            to: noteID,
+            relativeTo: nil,
+            after: true
+        )
+        return true
+    }
+}
+
 /// Handle row editing keys before the native field editor processes them.
 private struct NoteEditingKeyMonitor: NSViewRepresentable {
     let indent: (Int) -> Bool
     let deleteLine: (NSTextView) -> Bool
+    let toggleHighlight: () -> Bool
+    let shiftBlock: (Int) -> Bool
 
     func makeNSView(context: Context) -> KeyMonitorView { KeyMonitorView(frame: .zero) }
 
     func updateNSView(_ view: KeyMonitorView, context: Context) {
         view.indent = indent
         view.deleteLine = deleteLine
+        view.toggleHighlight = toggleHighlight
+        view.shiftBlock = shiftBlock
     }
 
     final class KeyMonitorView: NSView {
         var indent: ((Int) -> Bool)?
         var deleteLine: ((NSTextView) -> Bool)?
+        var toggleHighlight: (() -> Bool)?
+        var shiftBlock: ((Int) -> Bool)?
         private var monitor: Any?
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -518,6 +942,12 @@ private struct NoteEditingKeyMonitor: NSViewRepresentable {
                     return self.indent?(modifiers == .shift ? -1 : 1) == true ? nil : event
                 case 51 where modifiers.isEmpty && !event.isARepeat:
                     return self.deleteLine?(editor) == true ? nil : event
+                case 4 where modifiers == [.command, .shift]: // ⌘⇧H
+                    return self.toggleHighlight?() == true ? nil : event
+                case 126 where modifiers == [.control, .command]: // ⌃⌘↑
+                    return self.shiftBlock?(-1) == true ? nil : event
+                case 125 where modifiers == [.control, .command]: // ⌃⌘↓
+                    return self.shiftBlock?(1) == true ? nil : event
                 default:
                     return event
                 }

@@ -113,3 +113,87 @@ struct ColorSwatchPopoverButton: View {
         }
     }
 }
+
+/// Row of square highlighter swatches plus a clear-highlight button.
+struct HighlightSwatchRow: View {
+    var active: NoteColor? = nil
+    var size: CGFloat = 14
+    let onSelect: (NoteColor?) -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(NoteColor.allCases, id: \.self) { color in
+                let isSelected = color == active
+                Button { onSelect(color) } label: {
+                    Rectangle()
+                        .fill(color.highlightColor)
+                        .frame(width: size, height: size)
+                        .overlay(
+                            Rectangle().stroke(
+                                isSelected ? Cyber.ink : color.accent.opacity(0.75),
+                                lineWidth: isSelected ? 1.5 : 1
+                            )
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Highlight \(color.rawValue)")
+                .accessibilityLabel("Highlight \(color.rawValue)")
+            }
+
+            Button { onSelect(nil) } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: max(8, size - 5), weight: .medium))
+                    .foregroundStyle(Cyber.muted)
+                    .frame(width: size, height: size)
+                    .overlay(Rectangle().stroke(Cyber.line, lineWidth: 1))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Remove highlight")
+            .accessibilityLabel("Remove highlight")
+        }
+    }
+}
+
+/// Compact toolbar highlighter button with a color indicator bar and swatch popover.
+struct HighlightPopoverButton: View {
+    let activeColor: NoteColor
+    @Binding var isPresented: Bool
+    let onSelect: (NoteColor?) -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button { isPresented.toggle() } label: {
+            VStack(spacing: 1) {
+                Image(systemName: "highlighter")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(Cyber.ink)
+                Rectangle()
+                    .fill(activeColor.accent)
+                    .frame(width: 13, height: 2.5)
+            }
+            .frame(width: 26, height: 26)
+            .background(isHovered ? Cyber.bg2 : Color.clear)
+            .overlay(Rectangle().stroke(isHovered ? Cyber.lineStrong : Color.clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("Highlight text (⌘⇧H)")
+        .accessibilityLabel("Highlight text")
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Highlight")
+                    .font(Cyber.mono(10.5))
+                    .foregroundStyle(Cyber.muted)
+                HighlightSwatchRow(active: activeColor, size: 16) { color in
+                    onSelect(color)
+                    isPresented = false
+                }
+            }
+            .padding(10)
+            .background(Cyber.paper)
+        }
+    }
+}

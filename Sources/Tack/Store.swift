@@ -107,6 +107,63 @@ final class NoteStore: ObservableObject {
         }
     }
 
+    func updateBlockContent(_ id: UUID, _ blockID: UUID, text: String, highlights: [TextHighlight]) {
+        let normalized = NoteBlock.normalizeHighlights(highlights, textLength: (text as NSString).length)
+        update(id) { note in
+            guard let index = note.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+            note.blocks[index].text = text
+            note.blocks[index].highlights = normalized.isEmpty ? nil : normalized
+        }
+    }
+
+    func applyHighlight(_ id: UUID, _ blockID: UUID, color: NoteColor?, in range: NSRange) {
+        update(id) { note in
+            guard let index = note.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+            note.blocks[index].applyHighlight(color, in: range)
+        }
+    }
+
+    func shiftBlock(_ id: UUID, _ blockID: UUID, by direction: Int) {
+        update(id) { note in
+            note.shiftBlock(blockID, by: direction)
+        }
+    }
+
+    func moveBlock(from sourceNoteID: UUID, blockID: UUID, to destNoteID: UUID, relativeTo targetID: UUID?, after: Bool = false) {
+        if sourceNoteID == destNoteID {
+            update(sourceNoteID) { note in
+                note.moveBlock(blockID, relativeTo: targetID, after: after)
+            }
+            return
+        }
+
+        guard let sourceNote = note(sourceNoteID),
+              let sourceRange = sourceNote.blockSubtreeRange(for: blockID),
+              note(destNoteID) != nil else { return }
+
+        let slice = Array(sourceNote.blocks[sourceRange])
+
+        update(sourceNoteID) { note in
+            guard let range = note.blockSubtreeRange(for: blockID) else { return }
+            note.blocks.removeSubrange(range)
+            if note.blocks.isEmpty { note.blocks = [.paragraph()] }
+        }
+
+        update(destNoteID) { note in
+            if note.blocks.count == 1, !note.blocks[0].isTodo, note.blocks[0].text.isEmpty {
+                note.blocks = slice
+                return
+            }
+            let insertion: Int
+            if let targetID, let targetIndex = note.blocks.firstIndex(where: { $0.id == targetID }) {
+                insertion = after ? (note.blockSubtreeRange(for: targetID)?.upperBound ?? (targetIndex + 1)) : targetIndex
+            } else {
+                insertion = note.blocks.count
+            }
+            note.blocks.insert(contentsOf: slice, at: max(0, min(note.blocks.count, insertion)))
+        }
+    }
+
     func pasteMarkdown(into id: UUID) {
         guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
         let blocks = MarkdownExport.parse(text, extractTitle: false).blocks

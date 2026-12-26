@@ -12,7 +12,9 @@ struct NoteTests {
             ("Legacy mixed JSON", suite.testLoadsLegacyMixedNote),
             ("Mixed note JSON round trip", suite.testMixedNoteJSONRoundTripInEitherMode),
             ("Mixed note display title and search", suite.testDisplayTitleAndSearchOnMixedNotes),
-            ("Mixed note Markdown export and paste", suite.testMixedNoteMarkdownExportAndPasteRoundTrip)
+            ("Mixed note Markdown export and paste", suite.testMixedNoteMarkdownExportAndPasteRoundTrip),
+            ("Text highlights apply, split, merge, and JSON", suite.testTextHighlightsApplySplitMergeAndJSON),
+            ("Move and shift blocks with subtasks", suite.testMoveAndShiftBlocksWithSubtasks)
         ]
         var failures = 0
         for (name, test) in tests {
@@ -179,6 +181,82 @@ struct NoteTests {
             NoteBlock(text: "Reserve hotel", done: true, indentation: 1)
         ]
         return note
+    }
+
+    func testTextHighlightsApplySplitMergeAndJSON() throws {
+        var block = NoteBlock.paragraph("Hello bright world")
+        try expectEqual(block.highlights, nil)
+
+        // Highlight entire "Hello bright" (0..<12) in yellow
+        block.applyHighlight(.yellow, in: NSRange(location: 0, length: 12))
+        try expectEqual(block.highlights, [TextHighlight(start: 0, length: 12, color: .yellow)])
+
+        // Overwrite middle "bright" (6..<12) with blue -> splits cleanly
+        block.applyHighlight(.blue, in: NSRange(location: 6, length: 6))
+        try expectEqual(block.highlights, [
+            TextHighlight(start: 0, length: 6, color: .yellow),
+            TextHighlight(start: 6, length: 6, color: .blue)
+        ])
+
+        // Extend blue adjacent to " world" (12..<18) -> merges into single blue span (6..<18)
+        block.applyHighlight(.blue, in: NSRange(location: 12, length: 6))
+        try expectEqual(block.highlights, [
+            TextHighlight(start: 0, length: 6, color: .yellow),
+            TextHighlight(start: 6, length: 12, color: .blue)
+        ])
+
+        // JSON round-trip preserves highlights
+        var note = Note()
+        note.blocks = [block]
+        let loaded = try NoteJSON.decode(NoteJSON.encode([note]))[0]
+        try expectEqual(loaded.blocks[0].highlights, block.highlights)
+
+        // Punch a hole in the middle of blue (10..<14)
+        block.applyHighlight(nil, in: NSRange(location: 10, length: 4))
+        try expectEqual(block.highlights, [
+            TextHighlight(start: 0, length: 6, color: .yellow),
+            TextHighlight(start: 6, length: 4, color: .blue),
+            TextHighlight(start: 14, length: 4, color: .blue)
+        ])
+
+        // Clear all -> highlights becomes nil
+        block.applyHighlight(nil, in: NSRange(location: 0, length: 100))
+        try expectEqual(block.highlights, nil)
+    }
+
+    func testMoveAndShiftBlocksWithSubtasks() throws {
+        let a = NoteBlock(text: "A")
+        let a1 = NoteBlock(text: "A1", indentation: 1)
+        let b = NoteBlock(text: "B")
+        let c = NoteBlock(text: "C")
+
+        var note = Note()
+        note.blocks = [a, a1, b, c]
+
+        // Dropping parent onto its own child is a no-op
+        try expectFalse(note.moveBlock(a.id, relativeTo: a1.id, after: false))
+        try expectEqual(note.blocks.map(\.text), ["A", "A1", "B", "C"])
+
+        // Moving parent A after B moves [A, A1] together
+        try expect(note.moveBlock(a.id, relativeTo: b.id, after: true))
+        try expectEqual(note.blocks.map(\.text), ["B", "A", "A1", "C"])
+
+        // Moving C before B puts C first
+        try expect(note.moveBlock(c.id, relativeTo: b.id, after: false))
+        try expectEqual(note.blocks.map(\.text), ["C", "B", "A", "A1"])
+
+        // Moving C to end (targetID == nil)
+        try expect(note.moveBlock(c.id, relativeTo: nil, after: true))
+        try expectEqual(note.blocks.map(\.text), ["B", "A", "A1", "C"])
+
+        // Shifting B down moves it after [A, A1]
+        try expect(note.shiftBlock(b.id, by: 1))
+        try expectEqual(note.blocks.map(\.text), ["A", "A1", "B", "C"])
+
+        // Shifting top item up is a no-op
+        try expectFalse(note.shiftBlock(a.id, by: -1))
+        // Shifting bottom item down is a no-op
+        try expectFalse(note.shiftBlock(c.id, by: 1))
     }
 }
 

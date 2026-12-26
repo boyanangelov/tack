@@ -77,4 +77,42 @@ extension NoteColor {
 
     var color: Color { Color(nsColor: nsColor) }
     var accent: Color { Color(nsColor: accentNSColor) }
+
+    /// Translucent highlighter-marker tint for inline text highlights, legible in both Light and Dark mode.
+    var highlightNSColor: NSColor {
+        switch self {
+        case .yellow:
+            return Cyber.adaptive(
+                light: NSColor(srgbRed: 0.99, green: 0.87, blue: 0.28, alpha: 0.58),
+                dark:  NSColor(srgbRed: 0.76, green: 0.62, blue: 0.14, alpha: 0.44)
+            )
+        case .pink:
+            return Cyber.adaptive(
+                light: NSColor(srgbRed: 0.96, green: 0.62, blue: 0.66, alpha: 0.48),
+                dark:  NSColor(srgbRed: 0.76, green: 0.32, blue: 0.38, alpha: 0.44)
+            )
+        case .blue:
+            return Cyber.adaptive(
+                light: NSColor(srgbRed: 0.56, green: 0.78, blue: 0.98, alpha: 0.48),
+                dark:  NSColor(srgbRed: 0.24, green: 0.46, blue: 0.76, alpha: 0.46)
+            )
+        case .green:
+            return Cyber.adaptive(
+                light: NSColor(srgbRed: 0.56, green: 0.87, blue: 0.62, alpha: 0.50),
+                dark:  NSColor(srgbRed: 0.24, green: 0.56, blue: 0.34, alpha: 0.44)
+            )
+        case .purple:
+            return Cyber.adaptive(
+                light: NSColor(srgbRed: 0.78, green: 0.64, blue: 0.96, alpha: 0.48),
+                dark:  NSColor(srgbRed: 0.52, green: 0.34, blue: 0.72, alpha: 0.46)
+            )
+        case .orange:
+            return Cyber.adaptive(
+                light: NSColor(srgbRed: 0.99, green: 0.73, blue: 0.44, alpha: 0.52),
+                dark:  NSColor(srgbRed: 0.78, green: 0.46, blue: 0.18, alpha: 0.44)
+            )
+        }
+    }
+
+    var highlightColor: Color { Color(nsColor: highlightNSColor) }
 }
