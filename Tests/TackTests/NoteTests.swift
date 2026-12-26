@@ -222,6 +222,15 @@ struct NoteTests {
         // Clear all -> highlights becomes nil
         block.applyHighlight(nil, in: NSRange(location: 0, length: 100))
         try expectEqual(block.highlights, nil)
+
+        // Task color persists across JSON round-trip
+        var task = NoteBlock(text: "Urgent task", color: .pink)
+        var coloredNote = Note()
+        coloredNote.blocks = [task]
+        let decodedTask = try NoteJSON.decode(NoteJSON.encode([coloredNote]))[0].blocks[0]
+        try expectEqual(decodedTask.color, .pink)
+        task.color = nil
+        try expectEqual(task.color, nil)
     }
 
     func testMoveAndShiftBlocksWithSubtasks() throws {

@@ -675,7 +675,7 @@ private struct StickyCard: View {
                                     store.toggleTodo(note.id, item.id)
                                 } label: {
                                     Rectangle()
-                                        .stroke(Cyber.lineStrong, lineWidth: 1.1)
+                                        .stroke(item.color?.accent ?? Cyber.lineStrong, lineWidth: item.color != nil ? 1.4 : 1.1)
                                         .frame(width: 10, height: 10)
                                         .padding(2)
                                         .contentShape(Rectangle())
@@ -684,7 +684,7 @@ private struct StickyCard: View {
                                 .help("Mark done")
                                 Text(item.text)
                                     .font(Cyber.font(12))
-                                    .foregroundStyle(Cyber.muted)
+                                    .foregroundStyle(item.color?.accent ?? Cyber.muted)
                                     .lineLimit(1)
                             }
                         }

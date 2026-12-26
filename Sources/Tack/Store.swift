@@ -123,6 +123,13 @@ final class NoteStore: ObservableObject {
         }
     }
 
+    func setBlockColor(_ id: UUID, _ blockID: UUID, color: NoteColor?) {
+        update(id) { note in
+            guard let index = note.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+            note.blocks[index].color = color
+        }
+    }
+
     func shiftBlock(_ id: UUID, _ blockID: UUID, by direction: Int) {
         update(id) { note in
             note.shiftBlock(blockID, by: direction)

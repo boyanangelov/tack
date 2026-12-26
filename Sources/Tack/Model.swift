@@ -17,6 +17,7 @@ struct NoteBlock: Codable, Identifiable, Equatable {
 
     var isText: Bool? = nil
     var highlights: [TextHighlight]? = nil
+    var color: NoteColor? = nil
 
     static func paragraph(_ text: String = "") -> Self {
         Self(text: text, isText: true)

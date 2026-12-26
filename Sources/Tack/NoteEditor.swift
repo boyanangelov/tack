@@ -51,6 +51,7 @@ struct NoteEditor: View {
     @State private var windowHovered = false
     @State private var colorPopoverOpen = false
     @State private var highlightPopoverOpen = false
+    @State private var taskColorPopoverBlockID: UUID?
     @State private var activeHighlightColor: NoteColor = .yellow
     @State private var selectionBlockID: UUID?
     @State private var selectionRange = NSRange(location: 0, length: 0)
@@ -342,6 +343,22 @@ struct NoteEditor: View {
                                     Button("Add Todo Below") { insert(NoteBlock(), after: block.id) }
                                     if block.isTodo {
                                         Button("Convert to Text") { store.convertTodoToParagraph(id, block.id) }
+                                        Menu("Task Color") {
+                                            ForEach(NoteColor.allCases, id: \.self) { color in
+                                                Button {
+                                                    store.setBlockColor(id, block.id, color: block.color == color ? nil : color)
+                                                } label: {
+                                                    HStack {
+                                                        Text(color.rawValue.capitalized)
+                                                        if block.color == color { Image(systemName: "checkmark") }
+                                                    }
+                                                }
+                                            }
+                                            if block.color != nil {
+                                                Divider()
+                                                Button("Default") { store.setBlockColor(id, block.id, color: nil) }
+                                            }
+                                        }
                                     } else {
                                         Button("Convert to Todo") { store.convertBlockToTodo(id, block.id, text: block.text) }
                                     }
@@ -548,16 +565,25 @@ struct NoteEditor: View {
     }
 
     private func todoRow(_ item: NoteBlock) -> some View {
-        HStack(alignment: .top, spacing: 6) {
+        let taskColor = item.color
+        let isPopoverOpen = Binding<Bool>(
+            get: { taskColorPopoverBlockID == item.id },
+            set: { open in taskColorPopoverBlockID = open ? item.id : (taskColorPopoverBlockID == item.id ? nil : taskColorPopoverBlockID) }
+        )
+
+        return HStack(alignment: .top, spacing: 6) {
             dragHandle(for: item, alwaysSubtle: true)
                 .padding(.top, 2)
 
             Button { store.toggleTodo(id, item.id) } label: {
                 ZStack {
                     Rectangle()
-                        .fill(item.done ? Cyber.ink : Color.clear)
+                        .fill(item.done ? (taskColor?.accent ?? Cyber.ink) : Color.clear)
                         .frame(width: max(13, textSize), height: max(13, textSize))
-                        .overlay(Rectangle().stroke(item.done ? Cyber.ink : Cyber.lineStrong, lineWidth: 1.2))
+                        .overlay(Rectangle().stroke(
+                            item.done ? (taskColor?.accent ?? Cyber.ink) : (taskColor?.accent ?? Cyber.lineStrong),
+                            lineWidth: taskColor != nil ? 1.4 : 1.2
+                        ))
                     if item.done {
                         Image(systemName: "checkmark")
                             .font(.system(size: max(8, textSize - 4), weight: .medium))
@@ -579,7 +605,33 @@ struct NoteEditor: View {
             }
             .opacity(item.done ? 0.65 : 1)
 
-            if hovered == item.id {
+            if hovered == item.id || taskColorPopoverBlockID == item.id {
+                Button {
+                    taskColorPopoverBlockID = taskColorPopoverBlockID == item.id ? nil : item.id
+                } label: {
+                    Rectangle()
+                        .fill(taskColor?.accent ?? Color.clear)
+                        .frame(width: 9, height: 9)
+                        .overlay(Rectangle().stroke(taskColor?.accent ?? Cyber.muted, lineWidth: 1))
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Task color")
+                .popover(isPresented: isPopoverOpen, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Task Color")
+                            .font(Cyber.mono(10.5))
+                            .foregroundStyle(Cyber.muted)
+                        TaskColorSwatchRow(selected: taskColor, size: 15) { chosen in
+                            store.setBlockColor(id, item.id, color: chosen)
+                            taskColorPopoverBlockID = nil
+                        }
+                    }
+                    .padding(10)
+                    .background(Cyber.paper)
+                }
+
                 Button { removeBlock(item.id, focusPrevious: false) } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .regular))
@@ -587,6 +639,20 @@ struct NoteEditor: View {
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, taskColor != nil ? 3 : 0)
+        .padding(.trailing, taskColor != nil ? 4 : 0)
+        .padding(.leading, taskColor != nil ? 5 : 0)
+        .background {
+            if let taskColor {
+                HStack(spacing: 0) {
+                    Rectangle()
+                        .fill(taskColor.accent)
+                        .frame(width: 2.5)
+                    Rectangle()
+                        .fill(taskColor.accent.opacity(0.11))
+                }
             }
         }
         .padding(.leading, CGFloat(item.depth) * 14)

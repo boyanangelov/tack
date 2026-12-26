@@ -197,3 +197,47 @@ struct HighlightPopoverButton: View {
         }
     }
 }
+
+/// Row of square accent color swatches plus a clear/default button for individual task recoloring.
+struct TaskColorSwatchRow: View {
+    let selected: NoteColor?
+    var size: CGFloat = 14
+    let onSelect: (NoteColor?) -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(NoteColor.allCases, id: \.self) { color in
+                let isSelected = color == selected
+                Button { onSelect(isSelected ? nil : color) } label: {
+                    Rectangle()
+                        .fill(color.accent)
+                        .frame(width: size, height: size)
+                        .padding(2)
+                        .background(color.color)
+                        .overlay(
+                            Rectangle().stroke(
+                                isSelected ? Cyber.ink : Cyber.line,
+                                lineWidth: isSelected ? 1.5 : 1
+                            )
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(color.rawValue.capitalized)
+                .accessibilityLabel(color.rawValue.capitalized)
+            }
+
+            Button { onSelect(nil) } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: max(8, size - 5), weight: .medium))
+                    .foregroundStyle(Cyber.muted)
+                    .frame(width: size + 4, height: size + 4)
+                    .overlay(Rectangle().stroke(Cyber.line, lineWidth: 1))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Default task color")
+            .accessibilityLabel("Default task color")
+        }
+    }
+}
