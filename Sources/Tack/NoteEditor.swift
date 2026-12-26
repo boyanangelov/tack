@@ -163,6 +163,12 @@ struct NoteEditor: View {
                     .allowsHitTesting(false)
                     .help("Drag note")
             } else if let onBack {
+                Button { AppNavigation.shared.showSidebar.toggle() } label: {
+                    ActionIcon(systemName: "sidebar.left")
+                }
+                .buttonStyle(.plain)
+                .help("Toggle Sidebar (⌥⌘S)")
+
                 Button(action: onBack) {
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.left")
@@ -220,6 +226,10 @@ struct NoteEditor: View {
                 .accessibilityLabel("Copy as Markdown")
 
                 Menu {
+                    if !inWindow && !note.archived {
+                        Button("Open in Separate Window") { PinManager.shared.open(id) }
+                        Divider()
+                    }
                     Button("Paste Markdown") { store.pasteMarkdown(into: id) }
                     Divider()
                     Button("Bigger Text (⌘+)") { store.stepFontSize(id, 1) }
@@ -237,7 +247,7 @@ struct NoteEditor: View {
                 .help("Note options")
             }
 
-            if (inWindow || note.pinned) && (showWindowActions || note.mode == .onTop) {
+            if inWindow && (showWindowActions || note.mode == .onTop) {
                 Button {
                     store.update(id, touch: false) { $0.mode = $0.mode == .desktop ? .onTop : .desktop }
                 } label: {

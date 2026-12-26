@@ -29,8 +29,8 @@ struct TackApp: App {
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
 
-                Button("New Pinned Sticky") {
-                    AppNavigation.shared.createNote(kind: .text, pinned: true)
+                Button("New Separate Sticky") {
+                    AppNavigation.shared.createNote(kind: .text, openInSeparateWindow: true)
                 }
                 .keyboardShortcut("n", modifiers: [.command, .option])
             }
@@ -41,6 +41,14 @@ struct TackApp: App {
                     AppNavigation.shared.focusSearchTrigger += 1
                 }
                 .keyboardShortcut("f", modifiers: .command)
+            }
+
+            CommandGroup(after: .sidebar) {
+                Button("Toggle Sidebar") {
+                    openWindow(id: "main")
+                    AppNavigation.shared.showSidebar.toggle()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option])
             }
         }
     }

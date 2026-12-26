@@ -23,8 +23,8 @@ struct PinButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(isPinned ? "Unpin from desktop" : "Pin to desktop")
-        .accessibilityLabel(isPinned ? "Unpin from desktop" : "Pin to desktop")
+        .help(isPinned ? "Unpin" : "Pin")
+        .accessibilityLabel(isPinned ? "Unpin" : "Pin")
     }
 }
 

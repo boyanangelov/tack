@@ -28,14 +28,26 @@ final class AppNavigation: ObservableObject {
     static let shared = AppNavigation()
     @Published var section: TackSection = .stickies
     @Published var selected: UUID?
+    @Published var showSidebar: Bool = false
     @Published var focusSearchTrigger: Int = 0
 
-    func createNote(kind: NoteKind, pinned: Bool = false, initialText: String = "", color: NoteColor? = nil, openInEditor: Bool = true) {
+    func createNote(
+        kind: NoteKind,
+        pinned: Bool = false,
+        initialText: String = "",
+        color: NoteColor? = nil,
+        openInEditor: Bool = true,
+        openInSeparateWindow: Bool = false
+    ) {
         let id = NoteStore.shared.create(kind: kind, pinned: pinned, initialText: initialText, color: color)
-        if pinned {
-            PinManager.shared.focus(id)
+        if openInSeparateWindow {
+            PinManager.shared.open(id)
         } else if openInEditor {
-            section = .stickies
+            if pinned {
+                section = .pinned
+            } else if section == .history {
+                section = .stickies
+            }
             selected = id
         }
     }
@@ -52,24 +64,28 @@ struct MenuContent: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar
-                .frame(width: 228)
+            if nav.showSidebar {
+                sidebar
+                    .frame(width: 228)
 
-            Rectangle()
-                .fill(Cyber.line)
-                .frame(width: 1)
+                Rectangle()
+                    .fill(Cyber.line)
+                    .frame(width: 1)
+            }
 
             mainPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Cyber.paper)
         .foregroundStyle(Cyber.ink)
-        .frame(minWidth: 640, minHeight: 420)
+        .frame(minWidth: 460, minHeight: 420)
         .onAppear(perform: refreshLoginStatus)
         .onChange(of: nav.focusSearchTrigger) { _, _ in
+            nav.showSidebar = true
             nav.selected = nil
-            searchFocused = true
+            DispatchQueue.main.async { searchFocused = true }
         }
+        .animation(.easeOut(duration: 0.14), value: nav.showSidebar)
     }
 
     // MARK: Sidebar
@@ -149,8 +165,9 @@ struct MenuContent: View {
                     Button("New Checklist (⇧⌘N)") {
                         nav.createNote(kind: .checklist)
                     }
-                    Button("New Pinned Sticky (⌥⌘N)") {
-                        nav.createNote(kind: .text, pinned: true)
+                    Divider()
+                    Button("New Separate Sticky (⌥⌘N)") {
+                        nav.createNote(kind: .text, openInSeparateWindow: true)
                     }
                 } label: {
                     Image(systemName: "chevron.down")
@@ -206,11 +223,7 @@ struct MenuContent: View {
                             notes: filtered,
                             selectedID: selected,
                             onSelect: { note in
-                                if note.pinned && nav.section != .history {
-                                    PinManager.shared.focus(note.id)
-                                } else {
-                                    nav.selected = note.id
-                                }
+                                nav.selected = note.id
                             }
                         )
                         .frame(width: 210)
@@ -254,17 +267,62 @@ struct MenuContent: View {
     private var gridView: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Header
-            HStack(alignment: .lastTextBaseline, spacing: 12) {
-                Text(query.isEmpty ? nav.section.title : "Search")
-                    .font(Cyber.font(28))
-                    .foregroundStyle(Cyber.ink)
-                Text("\(filtered.count)")
-                    .font(Cyber.mono(12))
-                    .foregroundStyle(Cyber.muted)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .overlay(Capsule().stroke(Cyber.line, lineWidth: 1))
+            HStack(alignment: .center, spacing: 12) {
+                Button { nav.showSidebar.toggle() } label: {
+                    ActionIcon(systemName: "sidebar.left")
+                }
+                .buttonStyle(.plain)
+                .help(nav.showSidebar ? "Hide Sidebar (⌥⌘S)" : "Show Sidebar (⌥⌘S)")
+
+                HStack(alignment: .lastTextBaseline, spacing: 10) {
+                    Text(query.isEmpty ? nav.section.title : "Search")
+                        .font(Cyber.font(28))
+                        .foregroundStyle(Cyber.ink)
+                    Text("\(filtered.count)")
+                        .font(Cyber.mono(12))
+                        .foregroundStyle(Cyber.muted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .overlay(Capsule().stroke(Cyber.line, lineWidth: 1))
+                }
+
                 Spacer()
+
+                if !nav.showSidebar {
+                    HStack(spacing: 0) {
+                        CyberButton(title: "New Sticky", systemImage: "plus", primary: true) {
+                            nav.createNote(kind: .text, pinned: nav.section == .pinned)
+                        }
+
+                        Rectangle()
+                            .fill(Cyber.paper.opacity(0.25))
+                            .frame(width: 1)
+
+                        Menu {
+                            Button("New Sticky (⌘N)") {
+                                nav.createNote(kind: .text)
+                            }
+                            Button("New Checklist (⇧⌘N)") {
+                                nav.createNote(kind: .checklist)
+                            }
+                            Divider()
+                            Button("New Separate Sticky (⌥⌘N)") {
+                                nav.createNote(kind: .text, openInSeparateWindow: true)
+                            }
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(Cyber.paper)
+                                .frame(width: 26, height: 31)
+                                .background(Cyber.ink)
+                                .contentShape(Rectangle())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("More sticky options")
+                    }
+                }
             }
             .padding(.horizontal, 28)
             .padding(.top, 22)
@@ -299,12 +357,6 @@ struct MenuContent: View {
                     ) {
                         ForEach(filtered) { note in
                             StickyCard(note: note, isArchive: nav.section == .history) {
-                                if note.pinned && nav.section != .history {
-                                    PinManager.shared.focus(note.id)
-                                } else {
-                                    nav.selected = note.id
-                                }
-                            } onOpenInMainWindow: {
                                 nav.selected = note.id
                             } onDuplicate: { id in
                                 nav.section = .stickies
@@ -354,7 +406,7 @@ struct MenuContent: View {
         if !query.isEmpty { return "No stickies match “\(query)”." }
         switch nav.section {
         case .stickies: return "No stickies yet."
-        case .pinned:   return "No stickies pinned to the desktop."
+        case .pinned:   return "No pinned stickies yet."
         case .history:  return "Archived stickies show up here."
         }
     }
@@ -492,7 +544,7 @@ private struct QuickAddBar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(pinned ? "Will pin to desktop" : "Pin new sticky to desktop")
+                .help(pinned ? "Will add to Pinned" : "Pin new sticky")
 
                 Button { showColors.toggle() } label: {
                     Rectangle()
@@ -630,7 +682,6 @@ private struct StickyCard: View {
     let note: Note
     let isArchive: Bool
     let onOpen: () -> Void
-    let onOpenInMainWindow: () -> Void
     let onDuplicate: (UUID) -> Void
     @State private var hovered = false
 
@@ -746,13 +797,14 @@ private struct StickyCard: View {
             Rectangle().stroke(hovered ? Cyber.lineStrong : Cyber.line, lineWidth: 1)
         )
         .contentShape(Rectangle())
-        .help(note.pinned && !isArchive ? "Click to focus pinned sticky" : note.updatedAt.formatted(.relative(presentation: .named)))
+        .help(note.updatedAt.formatted(.relative(presentation: .named)))
         .onHover { hovered = $0 }
         .onTapGesture(perform: onOpen)
         .contextMenu {
-            if note.pinned && !isArchive {
-                Button("Focus Pinned Window") { PinManager.shared.focus(note.id) }
-                Button("Edit in Main Window") { onOpenInMainWindow() }
+            if !isArchive {
+                Button(PinManager.shared.isOpen(note.id) ? "Focus Separate Window" : "Open in Separate Window") {
+                    PinManager.shared.open(note.id)
+                }
                 Divider()
             }
             Menu("Color") {
@@ -770,7 +822,7 @@ private struct StickyCard: View {
             Button("Copy as Markdown") { MarkdownExport.copy(note) }
             Button("Paste Markdown") { store.pasteMarkdown(into: note.id) }
             if !isArchive {
-                Button(note.pinned ? "Unpin from Desktop" : "Pin to Desktop") {
+                Button(note.pinned ? "Unpin" : "Pin") {
                     store.update(note.id, touch: false) { $0.pinned.toggle() }
                 }
                 Button("Archive") { store.setArchived(note.id, true) }

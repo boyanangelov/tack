@@ -40,19 +40,33 @@ final class NoteWindow: NSWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
-/// Keeps one desktop window open for every pinned, non-archived note.
+/// Manages separate sticky windows when the user explicitly creates or pops out a sticky.
 @MainActor
 final class PinManager: NSObject, NSWindowDelegate {
     static let shared = PinManager()
 
     private let store = NoteStore.shared
     private var windows: [UUID: NoteWindow] = [:]
+    private var openWindowIDs: Set<UUID> = []
     private var cancellable: AnyCancellable?
 
     func start() {
         cancellable = store.$notes
             .receive(on: RunLoop.main)
             .sink { [weak self] notes in self?.sync(notes) }
+    }
+
+    func isOpen(_ id: UUID) -> Bool {
+        windows[id] != nil
+    }
+
+    func open(_ id: UUID) {
+        guard let note = store.note(id), !note.archived else { return }
+        openWindowIDs.insert(id)
+        let w = windows[id] ?? makeWindow(note)
+        apply(note, to: w)
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
     }
 
     func focus(_ id: UUID) {
@@ -62,12 +76,13 @@ final class PinManager: NSObject, NSWindowDelegate {
     }
 
     private func sync(_ notes: [Note]) {
-        let wanted = Dictionary(uniqueKeysWithValues: notes.filter { $0.pinned && !$0.archived }.map { ($0.id, $0) })
+        let wanted = Dictionary(uniqueKeysWithValues: notes.filter { openWindowIDs.contains($0.id) && !$0.archived }.map { ($0.id, $0) })
 
         for (id, w) in windows where wanted[id] == nil {
-            w.delegate = nil          // closing programmatically; don't treat as "unpin"
+            w.delegate = nil
             w.close()
             windows[id] = nil
+            openWindowIDs.remove(id)
         }
         for (id, note) in wanted {
             let w = windows[id] ?? makeWindow(note)
@@ -130,7 +145,7 @@ final class PinManager: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let w = notification.object as? NoteWindow, let id = w.noteID else { return }
         windows[id] = nil
-        store.update(id, touch: false) { $0.pinned = false }   // closing = unpin, never delete
+        openWindowIDs.remove(id)
     }
     func windowDidMove(_ notification: Notification) { saveFrame(notification) }
     func windowDidChangeScreen(_ notification: Notification) { saveFrame(notification) }
